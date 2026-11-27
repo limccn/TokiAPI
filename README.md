@@ -337,13 +337,22 @@ The end-user walkthrough lives at **<https://tokiapi.app/docs#tokimeki>**.
   last line — paste the whole block into any shell), a share link, and a
   `tokimeki-config.json` download (the v2 `TOKIMEKI_CONFIG` envelope the CLI accepts as JSON
   input, including passcode / window size when set); Attach shows a browser-open shortcut (when
-  allowed) and a per-platform/shell attach command.
-- **`/tokimeki/sessions`** — signed-in invite management as a card list: create viewer/listener
-  links (wizard-styled dialog with segment access, TTL presets, and switches), revoke them, and
-  regenerate per-shell CLI attach commands. Invite codes are stored only as SHA-256 hashes; the
-  URL is shown once and cannot be recovered.
-- **`/tokimeki/tokens`** — Host JWT metadata as a card list. Tokens are not stored in plaintext
-  and cannot be revoked before `exp`.
+  allowed) and a per-platform/shell attach command. Step 3 also shows a scannable QR code above the
+  share link (hidden when browser access is off), and the top-right action is a Sign in or Dashboard
+  button.
+- **`/meki`** — merged Tokimeki console (inside the dashboard layout). The overview shows a one-row,
+  three-column summary (namespace with copy, sessions, tokens) and two capped card sections (four
+  cards each, with “View all”); secondary pages are `/meki/sessions` and `/meki/tokens`.
+- **`/meki/sessions`** — signed-in invite management. **New session** supports **Full session**
+  (host token + one-time share link + host command) and **Share link only** (invite-only); existing
+  sessions use **Share → Share link** (one-time URL + QR when browser access is allowed; TTL
+  1h/8h/24h/7d) or **Share → Command** (per-shell attach command). Revoke stops new redemptions only;
+  codes are stored as hashes and old URLs cannot be recovered. Legacy `/tokimeki/sessions` redirects
+  here.
+- **`/meki/tokens`** — Host JWT metadata as a compact card list; the plaintext token is shown once
+  and there is no revocation list. Legacy `/tokimeki/tokens` redirects here.
+- **`/tokimeki/host` / `/tokimeki/attach`** — direct entries into the hub wizard with the install
+  step skipped and Host/Attach locked; “All options” returns to the full wizard.
 - **`/#t-<code>`** — standalone web terminal (no dashboard layout). The proxy injects a short-lived
   Session JWT server-side, strips TURN credentials from `welcome`/`ice`, and never exposes a JWT to
   the browser. Fixed-window sessions (`display.fixed`) render the host's logical grid and scale it

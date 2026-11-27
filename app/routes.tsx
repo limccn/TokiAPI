@@ -4,7 +4,7 @@
 // 例外：`/models` 任何已登录用户可读（批次 P，D18）—— 它**不在** RequireAdmin 里，
 // 页内再按角色收敛可写控件；后端只对写动词设 adminOnly。
 import { lazy, Suspense, type ComponentType } from "react";
-import { createBrowserRouter } from "react-router";
+import { createBrowserRouter, Navigate } from "react-router";
 import { AppLayout } from "@/components/layout/app-layout";
 import { RequireAdmin } from "@/components/layout/require-admin";
 import { MarketingLayout } from "@/components/marketing/marketing-layout";
@@ -45,7 +45,10 @@ export const router = createBrowserRouter([
 
   // Tokimeki 公开 Hub（11-18-tokimeki-getting-started）：未登录可走匿名 Host 流程，
   // 因此**不能**放进 AppLayout（未登录会被重定向到 /login）。
+  // /tokimeki/host 与 /tokimeki/attach 是同一向导的直达模式（跳过 Install）。
   { path: "tokimeki", element: lazyPage(() => import("@/routes/tokimeki-home")) },
+  { path: "tokimeki/host", element: lazyPage(() => import("@/routes/tokimeki-home")) },
+  { path: "tokimeki/attach", element: lazyPage(() => import("@/routes/tokimeki-home")) },
 
   // 认证页（public；已登录时内部重定向到 /dashboard）
   { path: "/login", element: lazyPage(() => import("@/routes/login")) },
@@ -73,10 +76,13 @@ export const router = createBrowserRouter([
       // Add price / 两个行控制 / Actions 列由 useSession 的角色判断自行收敛。写操作的
       // 真防线在后端 router.ts，不在这一层。
       { path: "models", element: lazyPage(() => import("@/routes/models")) },
-      // Tokimeki（11-18-tokimeki-master-token）：P2 IA 的 tokens 子页；`/tokimeki` hub 由
-      // 11-18-tokimeki-getting-started 补齐，届时导航目标改为 hub。
-      { path: "tokimeki/tokens", element: lazyPage(() => import("@/routes/tokimeki-tokens")) },
-      { path: "tokimeki/sessions", element: lazyPage(() => import("@/routes/tokimeki-sessions")) },
+      // Tokimeki 合并控制台（11-27-tokimeki-meki-share-ui）：概览 + sessions/tokens 二级页。
+      { path: "meki", element: lazyPage(() => import("@/routes/meki-overview")) },
+      { path: "meki/sessions", element: lazyPage(() => import("@/routes/meki-sessions")) },
+      { path: "meki/tokens", element: lazyPage(() => import("@/routes/meki-tokens")) },
+      // 旧路径保留重定向；仍在 AppLayout 内，未登录先经认证守卫。
+      { path: "tokimeki/sessions", element: <Navigate to="/meki/sessions" replace /> },
+      { path: "tokimeki/tokens", element: <Navigate to="/meki/tokens" replace /> },
       {
         path: "users",
         element: <RequireAdmin>{lazyPage(() => import("@/routes/users"))}</RequireAdmin>,

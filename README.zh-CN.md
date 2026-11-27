@@ -299,11 +299,20 @@ relay 必须是 **0.1.4+** 构建（Tokimeki v1.2 JWT 线），支持 Host JWT �
   变量一行 `export`/`$env:`/`set` 赋值，最后一行执行 `tokimeki …` —— 整块复制进任意 shell
   直接运行）、分享链接，以及 `tokimeki-config.json` 下载（CLI 可直接使用的 v2
   `TOKIMEKI_CONFIG` JSON 信封，开启 passcode/窗口尺寸时会一并包含）；Attach 侧提供浏览器
-  直开快捷入口（会话允许时）与按平台/shell 生成的 attach 命令。
-- **`/tokimeki/sessions`** — 登录用户的 invite 管理，卡片列表呈现：创建 viewer/listener 链接
-  （向导风格弹窗：segment 接入模式、TTL 预设、Switch 开关）、撤销、按 shell 重新生成 CLI
-  attach 命令。invite code 只存 SHA-256 哈希，URL 只展示一次且无法恢复。
-- **`/tokimeki/tokens`** — Host JWT 元数据，卡片列表呈现；不存明文，到期前无法撤销。
+  直开快捷入口（会话允许时）与按平台/shell 生成的 attach 命令。第三步还会在分享链接上方显示可
+  扫描二维码（关闭浏览器接入时隐藏）；右上角为 Sign in / Dashboard 按钮。
+- **`/meki`** — 合并后的 Tokimeki 控制台（在管理台布局内）：顶部 1 行 3 列统计（namespace 带
+  复制、sessions、tokens），下方两个各最多 4 张卡的区块（View all）；二级页为 `/meki/sessions`
+  与 `/meki/tokens`。
+- **`/meki/sessions`** — 登录用户的 invite 管理。**New session** 支持 **Full session**（host token
+  + 一次性分享链接 + host 命令）与 **Share link only**（仅 invite）；已有 session 用
+  **Share → Share link**（一次性 URL；允许浏览器接入时附二维码；TTL 1h/8h/24h/7d）或
+  **Share → Command**（按 shell 的 attach 命令）。撤销只挡新兑换；code 只存哈希，旧 URL 无法
+  恢复。旧路径 `/tokimeki/sessions` 重定向至此。
+- **`/meki/tokens`** — Host JWT 元数据卡片列表；明文只展示一次、无撤销列表。旧路径
+  `/tokimeki/tokens` 重定向至此。
+- **`/tokimeki/host` / `/tokimeki/attach`** — 直达向导：跳过安装步骤并锁定 Host/Attach；
+  “All options” 回完整向导。
 - **`/#t-<code>`** — 独立 Web 终端（不套管理台布局）。代理在服务端注入短期 Session JWT，从
   `welcome`/`ice` 剥离 TURN 凭据，浏览器永远接触不到 JWT。固定窗口会话（`display.fixed`）按
   host 的逻辑网格渲染并缩放到可视区，不再 resize PTY；session passcode 只在当前浏览器标签页内

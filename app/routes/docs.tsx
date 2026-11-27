@@ -342,7 +342,7 @@ export default function DocsPage() {
                 </li>
                 <li>
                   If a gateway key leaks, revoke it on the Keys page. If a share link leaks, revoke
-                  the invite in <Code>/tokimeki/sessions</Code> — this only blocks new redemptions.
+                  the invite in <Code>/meki/sessions</Code> — this only blocks new redemptions.
                 </li>
                 <li>
                   A leaked Tokimeki session token has no revocation list. It stays valid until it
@@ -1287,7 +1287,7 @@ tokimeki attach --listen`}
                     </li>
                     <li>
                       Viewer and listener links are created in{" "}
-                      <Code>/tokimeki/sessions</Code>; a listener link is read-only.
+                      <Code>/meki/sessions</Code>; a listener link is read-only.
                     </li>
                     <li>
                       The attach ticket cookie is origin-wide: opening two different share links in
@@ -1301,18 +1301,26 @@ tokimeki attach --listen`}
                 <ul className="space-y-2">
                   <li>
                     <Code>/tokimeki</Code> — the public hub: host/attach wizard, anonymous host,
-                    share links and TTL presets.
+                    share links, TTL presets and a scannable QR code above the share link. Direct
+                    entries <Code>/tokimeki/host</Code> and <Code>/tokimeki/attach</Code> skip the
+                    install step and lock the matching action.
                   </li>
                   <li>
-                    <Code>/tokimeki/sessions</Code> — signed-in hosts manage invites: create viewer
-                    or listener links (access mode, TTL presets, switches), revoke them, and
-                    regenerate per-shell attach commands.
+                    <Code>/meki</Code> — merged Tokimeki console overview: one-row namespace /
+                    sessions / tokens stats (namespace copy) and capped session/token sections.
                   </li>
                   <li>
-                    <Code>/tokimeki/tokens</Code> — issue long-lived master Host JWTs for CLI use.
-                    The plaintext token is shown once; the database keeps only metadata (no token or
+                    <Code>/meki/sessions</Code> — signed-in hosts manage invites. New session offers
+                    Full session (host token + one-time share link + host command) or Share link
+                    only (invite-only); existing sessions use Share link (QR + one-time URL) or
+                    Command (per-shell attach). Revoking stops new redemptions only. Legacy{" "}
+                    <Code>/tokimeki/sessions</Code> redirects here.
+                  </li>
+                  <li>
+                    <Code>/meki/tokens</Code> — issue long-lived master Host JWTs for CLI use. The
+                    plaintext token is shown once; the database keeps only metadata (no token or
                     hash). There is no revocation list: rotate by creating a new token and replacing
-                    the old value.
+                    the old value. Legacy <Code>/tokimeki/tokens</Code> redirects here.
                   </li>
                 </ul>
 

@@ -13,8 +13,17 @@
 // and the disabled-tenant card. Deliberate simplifications: env-style commands only
 // (no Env/Config segment) and no windowTui input.
 import { useEffect, useState } from "react";
-import { Check, ChevronDown, Copy, ExternalLink, Pencil, RotateCcw } from "lucide-react";
-import { Link } from "react-router";
+import {
+  Check,
+  ChevronDown,
+  Copy,
+  ExternalLink,
+  LayoutDashboard,
+  LogIn,
+  Pencil,
+  RotateCcw,
+} from "lucide-react";
+import { Link, useLocation } from "react-router";
 import { useApiConfig } from "@/hooks/use-api-config";
 import { useSession } from "@/hooks/use-session";
 import { useAnonHost } from "@/modules/tokimeki/hooks/use-anon-host";
@@ -33,12 +42,14 @@ import {
   parseAttachInput,
   resolveHostSessionName,
 } from "@/modules/tokimeki/lib/hub-input";
+import { normalizeSessionSlug } from "@/modules/tokimeki/lib/session-input";
 import {
   ACP_COMMANDS,
   buildHostCommand,
   buildHostConfigEnvelope,
   type AgentKind,
 } from "@/modules/tokimeki/lib/host-command";
+import { buildShareMessage } from "@/modules/tokimeki/lib/share-message";
 import {
   PLATFORM_OPTIONS,
   SHELLS_BY_PLATFORM,
@@ -58,12 +69,13 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/layout/page-header";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Chip, CommandBlock } from "@/components/ui/command-block";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MiniSegment } from "@/components/ui/mini-segment";
+import { QrCode } from "@/components/ui/qr-code";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 
@@ -113,6 +125,7 @@ interface HostResult {
   readonly inviteUrl: string;
   readonly expiresAt: string | null;
   readonly anonymous: boolean;
+  readonly allowWeb: boolean;
   readonly options: HostOptions;
 }
 
@@ -161,13 +174,15 @@ function CopyRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** Input disabled by default with fixed-width regenerate + edit-toggle buttons. */
+/** Input disabled by default with fixed-width regenerate + edit-toggle buttons.
+ *  `prefix` renders a fixed namespace segment inside the same control. */
 function EditableField({
   id,
   label,
   value,
   placeholder,
   inputMode,
+  prefix,
   onChange,
   onRegenerate,
 }: {
@@ -176,26 +191,46 @@ function EditableField({
   value: string;
   placeholder?: string;
   inputMode?: "numeric";
+  prefix?: string;
   onChange: (value: string) => void;
   onRegenerate: () => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const input = (
+    <Input
+      id={id}
+      value={value}
+      placeholder={placeholder}
+      inputMode={inputMode}
+      readOnly={!editing}
+      onChange={(event) => onChange(event.target.value)}
+      className={cn(
+        "min-w-0 flex-1 font-mono text-xs",
+        !editing && "bg-muted/50 text-muted-foreground",
+        prefix !== undefined &&
+          "h-full rounded-none border-0 bg-transparent shadow-none focus-visible:ring-0",
+      )}
+    />
+  );
   return (
     <div className="space-y-1">
-      <Label htmlFor={id}>{label}</Label>
+      <Label htmlFor={id} className="text-xs">{label}</Label>
       <div className="flex items-center gap-2">
-        <Input
-          id={id}
-          value={value}
-          placeholder={placeholder}
-          inputMode={inputMode}
-          readOnly={!editing}
-          onChange={(event) => onChange(event.target.value)}
-          className={cn(
-            "min-w-0 flex-1 font-mono text-xs",
-            !editing && "bg-muted/50 text-muted-foreground",
-          )}
-        />
+        {prefix === undefined ? (
+          input
+        ) : (
+          <div
+            className={cn(
+              "flex h-9 min-w-0 flex-1 items-stretch overflow-hidden rounded-md border border-input focus-within:ring-2 focus-within:ring-ring",
+              !editing && "bg-muted/50",
+            )}
+          >
+            <span className="flex items-center border-r bg-muted/40 px-2 font-mono text-xs text-muted-foreground">
+              {prefix}.
+            </span>
+            {input}
+          </div>
+        )}
         <Button
           type="button"
           variant="outline"
@@ -251,6 +286,21 @@ function OptionSection({
 export default function TokimekiHomePage() {
   const config = useApiConfig();
   const session = useSession();
+  const location = useLocation();
+  const focus =
+    location.pathname === "/tokimeki/host"
+      ? "host"
+      : location.pathname === "/tokimeki/attach"
+        ? "attach"
+        : null;
+  const hubTitle =
+    focus === "host" ? "Tokimeki · Host" : focus === "attach" ? "Tokimeki · Attach" : "Tokimeki";
+  const hubDescription =
+    focus === "host"
+      ? "Start a session and share it."
+      : focus === "attach"
+        ? "Join a running session."
+        : "Share a live terminal session in three steps.";
   const signedIn = session.user !== null;
   const namespaceQuery = useTokimekiNamespace(signedIn);
   const createToken = useCreateTokimekiToken();
@@ -294,6 +344,19 @@ export default function TokimekiHomePage() {
   const enabled = config.data?.tokimekiEnabled === true;
   const relayUrl = config.data?.tokimekiRelayUrl ?? "";
   const namespaceValue = namespaceQuery.data?.namespace;
+  const sessionSlugValue =
+    namespaceValue === undefined
+      ? nameValue
+      : normalizeSessionSlug(namespaceValue, nameValue);
+
+  const handleSessionNameChange = (raw: string) => {
+    if (namespaceValue === undefined) {
+      setNameValue(raw);
+      return;
+    }
+    const slug = normalizeSessionSlug(namespaceValue, raw);
+    setNameValue(slug.length === 0 ? "" : `${namespaceValue}.${slug}`);
+  };
 
   useEffect(() => {
     const detected = detectPlatform();
@@ -302,11 +365,20 @@ export default function TokimekiHomePage() {
     setShell(detectedShell);
     setAttachPlatform(detected);
     setAttachShell(detectedShell);
-    if (readSkipCookie()) {
-      setSkipInstall(true);
-      setStep(2);
-    }
   }, []);
+
+  // Focus routes skip Install and lock the action; /tokimeki honours the skip cookie.
+  useEffect(() => {
+    if (focus !== null) {
+      setStep(2);
+      setAction(focus);
+      return;
+    }
+    const skip = readSkipCookie();
+    setSkipInstall(skip);
+    setStep(skip ? 2 : 1);
+    setAction("host");
+  }, [focus]);
 
   // Session ids must carry the signed-in namespace prefix (server 400 otherwise).
   const regenerateSessionName = async () => {
@@ -403,6 +475,7 @@ export default function TokimekiHomePage() {
         inviteUrl,
         expiresAt,
         anonymous: !signedIn,
+        allowWeb: signedIn ? allowWeb : true,
         options: signedIn
           ? {
               ...(passcodeOn ? { passcode } : {}),
@@ -538,13 +611,14 @@ export default function TokimekiHomePage() {
   const copyShareMessage = async () => {
     if (hostResult === null) return;
     const ok = await copyToClipboard(
-      [
-        "I created a shared session on Tokimeki.",
-        `Join: ${hostResult.inviteUrl}`,
-        "",
-        `Session: ${hostResult.session}`,
-        `Token: ${hostResult.sessionToken}`,
-      ].join("\n"),
+      buildShareMessage({
+        url: hostResult.inviteUrl,
+        session: hostResult.session,
+        token: hostResult.sessionToken,
+        ...(hostResult.options.passcode === undefined
+          ? {}
+          : { passcode: hostResult.options.passcode }),
+      }),
     );
     if (!ok) return;
     setShareCopied(true);
@@ -557,7 +631,7 @@ export default function TokimekiHomePage() {
     setConfigDownloadError(null);
     setAttachResult(null);
     setAttachError(null);
-    setStep(1);
+    setStep(focus === null ? 1 : 2);
   };
 
   // JSON config (TOKIMEKI_CONFIG v2 envelope) built from the same inputs as the
@@ -660,7 +734,7 @@ export default function TokimekiHomePage() {
       disabled={target >= step}
       onClick={() => setStep(target)}
       className={cn(
-        "min-w-0 flex-1 truncate rounded-full border px-2 py-1.5 text-[11px] transition-colors",
+        "min-w-0 flex-1 truncate rounded-full border px-2 py-1.5 text-xs transition-colors",
         target === step
           ? "border-primary bg-primary font-medium text-primary-foreground"
           : target < step
@@ -673,49 +747,67 @@ export default function TokimekiHomePage() {
   );
 
   return (
-    <PageContainer className="py-8">
-      <PageHeader
-        title="Tokimeki"
-        description="Share a live terminal session in three steps."
-        actions={
-          signedIn ? (
-            <div className="flex flex-wrap gap-2">
-              <Link className="inline-block py-1 text-sm underline underline-offset-4" to="/tokimeki/sessions">
-                Sessions &amp; links
-              </Link>
-              <Link className="inline-block py-1 text-sm underline underline-offset-4" to="/tokimeki/tokens">
-                Host tokens
-              </Link>
+    <PageContainer className="flex min-h-screen items-center justify-center py-8">
+      <div className="w-full max-w-[540px]">
+        {relayUrl.length === 0 ? (
+          <p className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            TOKIMEKI_RELAY_URL is not configured; commands cannot be generated.
+          </p>
+        ) : null}
+
+        <Card className="overflow-hidden rounded-xl">
+          <CardContent className="p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1 space-y-1">
+                <h1 className="text-2xl font-semibold tracking-tight">{hubTitle}</h1>
+                <p className="text-sm text-muted-foreground">{hubDescription}</p>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {signedIn ? (
+                  <Link
+                    className={cn(buttonVariants(), "px-2.5 sm:px-4")}
+                    to="/meki"
+                    aria-label="Dashboard"
+                    title="Dashboard"
+                  >
+                    <LayoutDashboard aria-hidden="true" />
+                    <span className="hidden sm:inline">Dashboard</span>
+                  </Link>
+                ) : (
+                  <Link
+                    className={cn(buttonVariants(), "px-2.5 sm:px-4")}
+                    to="/login"
+                    state={{ from: "/tokimeki" }}
+                    aria-label="Sign in"
+                    title="Sign in"
+                  >
+                    <LogIn aria-hidden="true" />
+                    <span className="hidden sm:inline">Sign in</span>
+                  </Link>
+                )}
+              </div>
             </div>
-          ) : (
-            <Link
-              className="inline-block py-1 text-sm underline underline-offset-4"
-              to="/login"
-              state={{ from: "/tokimeki" }}
-            >
-              Sign in for advanced options
-            </Link>
-          )
-        }
-      />
 
-      {relayUrl.length === 0 ? (
-        <p className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          TOKIMEKI_RELAY_URL is not configured; commands cannot be generated.
-        </p>
-      ) : null}
+            <div className="mt-4 flex items-center gap-1.5" aria-label="Wizard progress">
+              {focus === null ? (
+                <>
+                  {stepPill(1, "1 · Install")}
+                  {stepPill(2, "2 · Host / Attach")}
+                  {stepPill(3, "3 · Command")}
+                </>
+              ) : (
+                <>
+                  {stepPill(2, focus === "host" ? "1 · Host" : "1 · Attach")}
+                  {stepPill(3, "2 · Command")}
+                </>
+              )}
+            </div>
 
-      <div className="mx-auto mt-4 max-w-md">
-        <div className="mb-4 flex items-center gap-1.5" aria-label="Wizard progress">
-          {stepPill(1, "1 · Install")}
-          {stepPill(2, "2 · Host / Attach")}
-          {stepPill(3, "3 · Command")}
-        </div>
+            <div className="mt-4">
 
         {/* ---------- Step 1: install ---------- */}
         {step === 1 ? (
-          <Card>
-            <CardContent className="space-y-3 p-4">
+          <div className="space-y-3">
               <p className="text-sm">Install tokimeki</p>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-muted-foreground">Requires Node.js ≥ 22.12.0.</span>
@@ -740,14 +832,11 @@ export default function TokimekiHomePage() {
                 </span>
                 <Button onClick={() => setStep(2)}>Installed, next step →</Button>
               </div>
-            </CardContent>
-          </Card>
+          </div>
         ) : null}
 
         {/* ---------- Step 2: host / attach ---------- */}
         {step === 2 ? (
-          <Card>
-            <CardContent className="p-4">
               <form
                 className="space-y-3"
                 noValidate
@@ -757,40 +846,42 @@ export default function TokimekiHomePage() {
                   else void generateAttach();
                 }}
               >
-                <div role="group" aria-label="Action" className="flex gap-1 rounded-lg bg-muted p-0.5">
-                  <button
-                    type="button"
-                    aria-pressed={action === "host"}
-                    onClick={() => setAction("host")}
-                    className={cn(
-                      "flex-1 rounded-md px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                      action === "host"
-                        ? "bg-background font-medium text-foreground shadow-sm"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    Host
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={action === "attach"}
-                    onClick={() => setAction("attach")}
-                    className={cn(
-                      "flex-1 rounded-md px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                      action === "attach"
-                        ? "bg-background font-medium text-foreground shadow-sm"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    Attach
-                  </button>
-                </div>
+                {focus === null ? (
+                  <div role="group" aria-label="Action" className="flex gap-1 rounded-lg bg-muted p-0.5">
+                    <button
+                      type="button"
+                      aria-pressed={action === "host"}
+                      onClick={() => setAction("host")}
+                      className={cn(
+                        "flex-1 rounded-md px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        action === "host"
+                          ? "bg-background font-medium text-foreground shadow-sm"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      Host
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={action === "attach"}
+                      onClick={() => setAction("attach")}
+                      className={cn(
+                        "flex-1 rounded-md px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        action === "attach"
+                          ? "bg-background font-medium text-foreground shadow-sm"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      Attach
+                    </button>
+                  </div>
+                ) : null}
 
                 {action === "host" ? (
                   <>
                     <div className="grid grid-cols-2 gap-2">
                       <div className="space-y-1">
-                        <Label htmlFor="hub-platform">Platform</Label>
+                        <Label htmlFor="hub-platform" className="text-xs">Platform</Label>
                         <Select
                           id="hub-platform"
                           value={platform}
@@ -808,7 +899,7 @@ export default function TokimekiHomePage() {
                         </Select>
                       </div>
                       <div className="space-y-1">
-                        <Label htmlFor="hub-shell">Shell</Label>
+                        <Label htmlFor="hub-shell" className="text-xs">Shell</Label>
                         <Select
                           id="hub-shell"
                           value={shell}
@@ -823,7 +914,7 @@ export default function TokimekiHomePage() {
                       </div>
                     </div>
                     <div className="space-y-1">
-                      <Label htmlFor="hub-acp">ACP command</Label>
+                      <Label htmlFor="hub-acp" className="text-xs">ACP command</Label>
                       <Select
                         id="hub-acp"
                         value={agent}
@@ -838,7 +929,7 @@ export default function TokimekiHomePage() {
                     </div>
                     {agent === "custom" ? (
                       <div className="space-y-1">
-                        <Label htmlFor="hub-custom">Custom command</Label>
+                        <Label htmlFor="hub-custom" className="text-xs">Custom command</Label>
                         <Input
                           id="hub-custom"
                           value={customCommand}
@@ -856,16 +947,12 @@ export default function TokimekiHomePage() {
                           <EditableField
                             id="hub-session-name"
                             label="Session name"
-                            value={nameValue}
+                            value={sessionSlugValue}
                             placeholder="Auto-generated on Generate"
-                            onChange={setNameValue}
+                            prefix={namespaceValue}
+                            onChange={handleSessionNameChange}
                             onRegenerate={regenerateSessionName}
                           />
-                          {namespaceValue === undefined ? null : (
-                            <p className="text-xs text-muted-foreground">
-                              Prefixed with your namespace ({namespaceValue}.) when omitted.
-                            </p>
-                          )}
                           <EditableField
                             id="hub-session-token"
                             label="Session token"
@@ -918,7 +1005,7 @@ export default function TokimekiHomePage() {
 
                         <OptionSection title="Advanced options">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-sm font-medium">Window size</span>
+                            <span className="text-xs font-medium">Window size</span>
                             <MiniSegment
                               value={windowSize}
                               onChange={setWindowSize}
@@ -931,7 +1018,7 @@ export default function TokimekiHomePage() {
                             />
                           </div>
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-sm font-medium">
+                            <span className="text-xs font-medium">
                               Browser access
                               <span className="block text-xs font-normal text-muted-foreground">
                                 Open the share link in a browser
@@ -944,7 +1031,7 @@ export default function TokimekiHomePage() {
                             />
                           </div>
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-sm font-medium">Mode</span>
+                            <span className="text-xs font-medium">Mode</span>
                             <MiniSegment
                               value={listener ? "listener" : "viewer"}
                               onChange={(next) => setListener(next === "listener")}
@@ -956,7 +1043,7 @@ export default function TokimekiHomePage() {
                             />
                           </div>
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-sm font-medium">TTL</span>
+                            <span className="text-xs font-medium">TTL</span>
                             <MiniSegment
                               value={ttlPreset}
                               onChange={setTtlPreset}
@@ -985,7 +1072,7 @@ export default function TokimekiHomePage() {
                         Session + Token（mock-v6）。Link 填了走兑换，否则走手动路径。 */}
                     <p className="text-xs text-muted-foreground">Redeem a share link</p>
                     <div className="space-y-1">
-                      <Label htmlFor="hub-attach-link">Link</Label>
+                      <Label htmlFor="hub-attach-link" className="text-xs">Link</Label>
                       <Input
                         id="hub-attach-link"
                         value={attachLink}
@@ -997,7 +1084,7 @@ export default function TokimekiHomePage() {
                     <hr className="my-2 border-border" />
                     <p className="text-xs text-muted-foreground">Or attach manually</p>
                     <div className="space-y-1">
-                      <Label htmlFor="hub-attach-session">Session</Label>
+                      <Label htmlFor="hub-attach-session" className="text-xs">Session</Label>
                       <Input
                         id="hub-attach-session"
                         value={attachInput}
@@ -1007,7 +1094,7 @@ export default function TokimekiHomePage() {
                       />
                     </div>
                     <div className="space-y-1">
-                      <Label htmlFor="hub-attach-token">Token</Label>
+                      <Label htmlFor="hub-attach-token" className="text-xs">Token</Label>
                       <Input
                         id="hub-attach-token"
                         value={attachTokenInput}
@@ -1041,9 +1128,18 @@ export default function TokimekiHomePage() {
                 ) : null}
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                  <Button type="button" variant="ghost" onClick={() => setStep(1)}>
-                    ← Back
-                  </Button>
+                  {focus === null ? (
+                    <Button type="button" variant="ghost" onClick={() => setStep(1)}>
+                      ← Back
+                    </Button>
+                  ) : (
+                    <Link
+                      className="inline-block py-1 text-sm text-muted-foreground underline underline-offset-4"
+                      to="/tokimeki"
+                    >
+                      ← All options
+                    </Link>
+                  )}
                   <Button
                     type="submit"
                     disabled={action === "host" ? hostPending || relayUrl.length === 0 : attachPending || relayUrl.length === 0}
@@ -1058,14 +1154,11 @@ export default function TokimekiHomePage() {
                   </Button>
                 </div>
               </form>
-            </CardContent>
-          </Card>
         ) : null}
 
         {/* ---------- Step 3: command ---------- */}
         {step === 3 && hostResult !== null ? (
-          <Card>
-            <CardContent className="space-y-3 p-4">
+          <div className="space-y-3">
               <p className="text-sm font-medium">Run the host</p>
               <div className="flex flex-wrap gap-1.5">
                 <Chip>
@@ -1106,6 +1199,19 @@ export default function TokimekiHomePage() {
               )}
 
               <p className="pt-1 text-sm font-medium">Share link</p>
+              {hostResult.allowWeb ? (
+                <div className="flex flex-col items-center gap-1.5 rounded-md border border-dashed bg-muted/30 p-3">
+                  <QrCode
+                    value={hostResult.inviteUrl}
+                    size={148}
+                    caption="Scan to open in a browser"
+                  />
+                </div>
+              ) : (
+                <p className="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                  Browser access is off — this link is for CLI attach only.
+                </p>
+              )}
               <CommandBlock value={hostResult.inviteUrl} />
 
               <OptionSection title="Session details">
@@ -1137,13 +1243,11 @@ export default function TokimekiHomePage() {
                   Done
                 </Button>
               </div>
-            </CardContent>
-          </Card>
+          </div>
         ) : null}
 
         {step === 3 && attachResult !== null ? (
-          <Card>
-            <CardContent className="space-y-3 p-4">
+          <div className="space-y-3">
               <p className="text-sm font-medium">Attach to the session</p>
               <div className="flex flex-wrap gap-1.5">
                 <Chip>{attachResult.session}</Chip>
@@ -1176,7 +1280,7 @@ export default function TokimekiHomePage() {
               <p className="pt-1 text-sm font-medium">…or attach from a terminal</p>
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
-                  <Label htmlFor="hub-attach-platform">Platform</Label>
+                  <Label htmlFor="hub-attach-platform" className="text-xs">Platform</Label>
                   <Select
                     id="hub-attach-platform"
                     value={attachPlatform}
@@ -1194,7 +1298,7 @@ export default function TokimekiHomePage() {
                   </Select>
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="hub-attach-shell">Shell</Label>
+                  <Label htmlFor="hub-attach-shell" className="text-xs">Shell</Label>
                   <Select
                     id="hub-attach-shell"
                     value={attachShell}
@@ -1229,9 +1333,11 @@ export default function TokimekiHomePage() {
                   ← Back
                 </Button>
               </div>
-            </CardContent>
-          </Card>
+          </div>
         ) : null}
+            </div>
+          </CardContent>
+        </Card>
       </div>
     </PageContainer>
   );

@@ -2,6 +2,32 @@
 
 All notable changes to TokiAPI are documented here. Format: Keep a Changelog; dates are UTC+8 release days.
 
+## Unreleased — 2026-11-27
+
+### Tokimeki /meki console + QR share
+
+- **`/meki` merged console** — the old `/tokimeki/sessions` and `/tokimeki/tokens` pages are merged
+  into `/meki` with `/meki/sessions` and `/meki/tokens`; legacy paths redirect. The overview shows a
+  one-row, three-column namespace / sessions / tokens summary (namespace copy) and capped two-column
+  card sections (`View all`).
+- **QR sharing** — `/tokimeki` step 3 and the session share surfaces render a locally generated QR
+  code above the share link, with a centered Toki mark and a long-press/right-click save hint;
+  redundant “Hidden when Browser access is off.” copy is removed. `qrcode.react` is the only new
+  dependency.
+- **New session** — Full session (host token + host command + one-time share link) or Share link
+  only (invite-only). The inline form keeps the namespace fixed, edits only the slug, places the
+  passcode above window size, and uses TTL presets 1h/8h/24h/7d.
+- **Compact session cards and Share dialog** — icon-only Share/Revoke, two-column cards, cleaned-up
+  row text and compact 24h dates; the row Share dialog creates the link on open (default TTL) with
+  no second step, and closes via its X only.
+- **Hub direct entries** — `/tokimeki/host` and `/tokimeki/attach` skip the install step and lock the
+  action; `/tokimeki` now renders one centered large card containing the header, step navigation,
+  and active form.
+- **Typography** — unified 24/18/14/12/11 role scale across the hub, `/meki` pages, and dialogs;
+  labels/step pills at 12px, card primary identifiers at 14px (session/jti mono, token name sans),
+  micro chips at 11px, section headings tracking-tight. Hub Dashboard/Sign in collapse to icon-only
+  buttons below `sm`.
+
 ## v0.1.1 — 2026-11-23
 
 ### Tokimeki integration (three-task batch)
