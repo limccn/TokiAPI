@@ -42,8 +42,8 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/providers", label: "Providers", icon: <Server />, adminOnly: true },
   // Models 对 member 也可见（批次 P，D18）：member 只读价格表 —— 他们得知道自己按什么价计费
   { to: "/models", label: "Models", icon: <Tag /> },
-  // Tokimeki（11-18-tokimeki-getting-started）：hub 为公开路由；tokens/sessions 是子页。
-  { to: "/tokimeki", label: "Tokimeki", icon: <Terminal /> },
+  // Tokimeki 合并控制台（11-27-tokimeki-meki-share-ui）：入口是 /meki，概览与 sessions/tokens 二级页均在其下。
+  { to: "/meki", label: "Tokimeki", icon: <Terminal /> },
   { to: "/users", label: "Users", icon: <Users />, adminOnly: true },
   { to: "/settings", label: "Settings", icon: <Settings />, adminOnly: true },
 ];
