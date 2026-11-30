@@ -2,6 +2,11 @@
 //
 // Pure data/logic with no DOM or WebSocket dependency so it can be unit-tested
 // in the Workers test pool and reused by the client.
+import {
+  isTerminalSizeWithinLimits,
+  MAX_TERMINAL_DIMENSION,
+} from "@limccn/tokimeki-protocol";
+
 export interface DisplayFixedSize {
   readonly cols: number;
   readonly rows: number;
@@ -25,11 +30,41 @@ interface WireClient {
   };
 }
 
-function isFixedSize(value: unknown): value is DisplayFixedSize {
+/**
+ * True when a fixed-grid size is usable: positive integers, each side at most
+ * `MAX_TERMINAL_DIMENSION` and `cols * rows` within `MAX_TERMINAL_CELLS`.
+ *
+ * The shared protocol helper only enforces the cell budget; the per-side bound
+ * is checked here because `display-size` is parsed locally (no zod schema is
+ * loaded in the browser bundle).
+ */
+export function isValidDisplaySize(value: unknown): value is DisplayFixedSize {
   if (typeof value !== "object" || value === null) return false;
   const cols = (value as { cols?: unknown }).cols;
   const rows = (value as { rows?: unknown }).rows;
-  return typeof cols === "number" && typeof rows === "number" && cols >= 1 && rows >= 1;
+  if (typeof cols !== "number" || typeof rows !== "number") return false;
+  if (cols > MAX_TERMINAL_DIMENSION || rows > MAX_TERMINAL_DIMENSION) return false;
+  return isTerminalSizeWithinLimits(cols, rows);
+}
+
+/**
+ * Parse a `{ v: 1, type: "display-size", cols, rows }` control message.
+ *
+ * `display-size` is a v1 additive message; the viewer narrows it locally
+ * instead of importing the protocol's zod schema, which would bundle a second
+ * zod copy. Returns null for anything invalid so the caller can ignore the
+ * whole message.
+ */
+export function parseDisplaySize(message: unknown): DisplayFixedSize | null {
+  if (typeof message !== "object" || message === null) return null;
+  const record = message as { v?: unknown; type?: unknown; cols?: unknown; rows?: unknown };
+  if (record.v !== 1 || record.type !== "display-size") return null;
+  const cols = record.cols;
+  const rows = record.rows;
+  if (typeof cols !== "number" || !Number.isInteger(cols)) return null;
+  if (typeof rows !== "number" || !Number.isInteger(rows)) return null;
+  const candidate = { cols, rows };
+  return isValidDisplaySize(candidate) ? candidate : null;
 }
 
 /**
@@ -79,7 +114,7 @@ export function resolveHostFixed(clients: unknown): DisplayFixedSize | null {
     if (typeof entry !== "object" || entry === null) continue;
     const client = entry as WireClient;
     const fixed = client.capabilities?.display?.fixed;
-    if (!isFixedSize(fixed)) continue;
+    if (!isValidDisplaySize(fixed)) continue;
     if (client.role === "host") return { cols: fixed.cols, rows: fixed.rows };
     if (fallback === null) fallback = { cols: fixed.cols, rows: fixed.rows };
   }

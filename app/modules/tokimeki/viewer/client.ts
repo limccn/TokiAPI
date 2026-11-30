@@ -3,11 +3,17 @@
 // 浏览器只连 TokiAPI 同源 WS 代理；每次新建 WebSocket 前都重新 POST
 // /api/tokimeki/attach 换一次性 ticket（D13）。Session JWT 从不进入浏览器。
 import {
+  CLOSE_CODES,
   decodeFrame,
   encodeFrame,
   PROTOCOL_VERSION,
 } from "@limccn/tokimeki-protocol";
-import { resolveHostFixed, type DisplayFixedSize, type DisplayInfo } from "./display";
+import {
+  parseDisplaySize,
+  resolveHostFixed,
+  type DisplayFixedSize,
+  type DisplayInfo,
+} from "./display";
 
 export type { DisplayFixedSize, DisplayInfo } from "./display";
 
@@ -44,6 +50,8 @@ export interface ViewerClientOptions {
 const MAX_RECONNECT_ATTEMPTS = 5;
 const ACK_INTERVAL_MS = 100;
 const RESIZE_DEBOUNCE_MS = 250;
+/** One-shot resync sent when the post-`display-size` recovery snapshot is late. */
+const DISPLAY_RESYNC_TIMEOUT_MS = 1500;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -68,6 +76,13 @@ export class TokimekiViewerClient {
   #pendingFrames: Uint8Array[] = [];
   /** undefined = not resolved yet, null = legacy passthrough, object = fixed grid. */
   #lastDisplay: DisplayFixedSize | null | undefined = undefined;
+  /**
+   * Snapshot gate entered on a `display-size` grid change: while set, OUTPUT is
+   * dropped (without advancing `#lastSeq`) until a matching SNAPSHOT_TO with
+   * `seq >= afterSeq` arrives.
+   */
+  #displayGate: { afterSeq: number } | null = null;
+  #displayResyncTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: ViewerClientOptions) {
     this.#options = options;
@@ -84,6 +99,7 @@ export class TokimekiViewerClient {
   stop(): void {
     this.#stopped = true;
     this.#clearTimers();
+    this.#clearDisplayGate();
     this.#displayPending = false;
     this.#pendingFrames = [];
     const socket = this.#socket;
@@ -178,6 +194,57 @@ export class TokimekiViewerClient {
     for (const bytes of frames) this.#handleBinary(bytes);
   }
 
+  /**
+   * Apply a host `display-size` grid change.
+   *
+   * The new grid is applied synchronously so the terminal is already the target
+   * size when the recovery snapshot is written. OUTPUT from the old grid is
+   * gated until that snapshot arrives. A message equal to the current grid is a
+   * no-op: the host may broadcast the size without scheduling a snapshot, and
+   * gating then would freeze the viewer forever.
+   */
+  #applyDisplaySize(size: DisplayFixedSize): void {
+    const previous = this.#lastDisplay;
+    if (
+      previous !== undefined &&
+      previous !== null &&
+      previous.cols === size.cols &&
+      previous.rows === size.rows
+    ) {
+      return;
+    }
+    this.#lastDisplay = size;
+    if (this.#resizeTimer !== null) {
+      clearTimeout(this.#resizeTimer);
+      this.#resizeTimer = null;
+    }
+    this.#lastSize = { cols: size.cols, rows: size.rows };
+    this.#options.onDisplay?.({ fixed: size });
+    this.#beginDisplayGate();
+  }
+
+  #beginDisplayGate(): void {
+    this.#clearDisplayGate();
+    // The recovery snapshot is produced after every frame applied so far, so
+    // this threshold also rejects a snapshot taken before the grid change.
+    this.#displayGate = { afterSeq: this.#lastSeq };
+    if (this.#options.mode !== "viewer") return;
+    // A listener must never send resync; it waits for the periodic snapshot.
+    this.#displayResyncTimer = setTimeout(() => {
+      this.#displayResyncTimer = null;
+      if (this.#displayGate === null) return;
+      this.resync();
+    }, DISPLAY_RESYNC_TIMEOUT_MS);
+  }
+
+  #clearDisplayGate(): void {
+    if (this.#displayResyncTimer !== null) {
+      clearTimeout(this.#displayResyncTimer);
+      this.#displayResyncTimer = null;
+    }
+    this.#displayGate = null;
+  }
+
   #scheduleAck(seq: number): void {
     if (this.#options.mode !== "viewer") return;
     this.#pendingAck = seq;
@@ -210,6 +277,7 @@ export class TokimekiViewerClient {
   async #connect(): Promise<void> {
     if (this.#stopped) return;
     this.#reconnectScheduled = false;
+    this.#clearDisplayGate();
     this.#options.onState(this.#attempt === 0 ? "connecting" : "reconnecting");
     const ticket = await this.#fetchTicket();
     if (ticket === "invalid") {
@@ -252,7 +320,7 @@ export class TokimekiViewerClient {
         protocolVersion: PROTOCOL_VERSION,
         client: { name: "tokiapi-web", version: "1", kind: "web" },
         capabilities: {
-          display: { modes: ["viewport"] },
+          display: { modes: ["viewport"], resize: 1 },
           transports: { modes: ["relay"] },
           ...(this.#options.mode === "listener"
             ? { listener: { modes: ["snapshot-only"] } }
@@ -275,14 +343,20 @@ export class TokimekiViewerClient {
       }
     });
 
-    socket.addEventListener("close", () => {
+    socket.addEventListener("close", (event) => {
       if (this.#socket !== socket) return;
       this.#socket = null;
       this.#clearTimers();
+      this.#clearDisplayGate();
       this.#displayPending = false;
       this.#pendingFrames = [];
       if (this.#stopped) return;
-      if (this.#hostExited) {
+      // 4004 means the host exited: stop retrying and surface host-offline.
+      // Every other code (including 4000 slow_consumer) uses the normal
+      // reattach path: a fresh attach ticket, a new socket and a new client id.
+      if (this.#hostExited || event.code === CLOSE_CODES.hostExited) {
+        this.#hostExited = true;
+        this.#options.onHostOnline(false);
         this.#options.onState("host-offline");
         return;
       }
@@ -324,6 +398,11 @@ export class TokimekiViewerClient {
       this.#options.onState("live");
       return;
     }
+    if (message.type === "display-size") {
+      const size = parseDisplaySize(message);
+      if (size !== null) this.#applyDisplaySize(size);
+      return;
+    }
     if (message.type === "presence") {
       this.#resolveDisplay(message.clients);
       return;
@@ -341,7 +420,12 @@ export class TokimekiViewerClient {
       this.#hostExited = false;
       // A restarted host starts its output counter at 0; reset the reducer so
       // its seq-0 snapshot and early frames are not dropped as stale.
-      if (online) this.#lastSeq = 0;
+      if (online) {
+        this.#lastSeq = 0;
+        // The gate's threshold must follow the restarted counter too, or the
+        // seq-0 recovery snapshot would be rejected as pre-change.
+        if (this.#displayGate !== null) this.#displayGate.afterSeq = 0;
+      }
       this.#options.onHostOnline(online);
       this.#options.onState("live");
       return;
@@ -407,6 +491,21 @@ export class TokimekiViewerClient {
     try {
       frame = decodeFrame(bytes);
     } catch {
+      return;
+    }
+    const gate = this.#displayGate;
+    if (gate !== null) {
+      if (frame.type === "output") {
+        // Bytes rendered for the previous grid; do not advance `#lastSeq`, or
+        // the recovery snapshot's seq would look stale.
+        return;
+      }
+      if (frame.type !== "snapshot_to") return;
+      if (frame.targetId !== this.#clientId || frame.seq < gate.afterSeq) return;
+      this.#clearDisplayGate();
+      this.#lastSeq = frame.seq;
+      this.#options.onSnapshot(frame.payload);
+      this.#scheduleAck(frame.seq);
       return;
     }
     if (frame.type === "output") {

@@ -387,6 +387,9 @@ export default function TerminalPage() {
           }
           return;
         }
+        // Fixed mode: never call fit.fit() here. FitAddon would rewrite the
+        // logical grid back to the browser viewport and undo an in-place
+        // `display-size`. Only the legacy branch above may fit.
         if (terminal.cols !== fixed.cols || terminal.rows !== fixed.rows) {
           terminal.resize(fixed.cols, fixed.rows);
         }
