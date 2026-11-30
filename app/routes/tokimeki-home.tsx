@@ -27,6 +27,7 @@ import { Link, useLocation } from "react-router";
 import { useApiConfig } from "@/hooks/use-api-config";
 import { useSession } from "@/hooks/use-session";
 import { useAnonHost } from "@/modules/tokimeki/hooks/use-anon-host";
+import { useWindowSizeOptions } from "@/modules/tokimeki/hooks/use-window-size-options";
 import { useCreateTokimekiToken } from "@/modules/tokimeki/hooks/use-create-tokimeki-token";
 import {
   useCreateTokimekiInvite,
@@ -50,6 +51,7 @@ import {
   type AgentKind,
 } from "@/modules/tokimeki/lib/host-command";
 import { buildShareMessage } from "@/modules/tokimeki/lib/share-message";
+import type { WindowSizePreset } from "@/modules/tokimeki/lib/window-size";
 import {
   PLATFORM_OPTIONS,
   SHELLS_BY_PLATFORM,
@@ -81,7 +83,6 @@ import { Switch } from "@/components/ui/switch";
 
 type Step = 1 | 2 | 3;
 type Action = "host" | "attach";
-type WindowSizePreset = "auto" | "80x24" | "120x40";
 type TtlPreset = "1" | "8" | "24" | "168";
 
 const TTL_OPTIONS: ReadonlyArray<{ id: TtlPreset; label: string }> = [
@@ -321,6 +322,7 @@ export default function TokimekiHomePage() {
   const [passcodeOn, setPasscodeOn] = useState(false);
   const [passcodeValue, setPasscodeValue] = useState("");
   const [windowSize, setWindowSize] = useState<WindowSizePreset>("auto");
+  const windowSizeOptions = useWindowSizeOptions(windowSize, setWindowSize);
   const [allowWeb, setAllowWeb] = useState(true);
   const [listener, setListener] = useState(false);
   const [ttlPreset, setTtlPreset] = useState<TtlPreset>("24");
@@ -1010,11 +1012,7 @@ export default function TokimekiHomePage() {
                               value={windowSize}
                               onChange={setWindowSize}
                               ariaLabel="Window size"
-                              options={[
-                                { id: "auto", label: "Auto" },
-                                { id: "80x24", label: "80×24" },
-                                { id: "120x40", label: "120×40" },
-                              ]}
+                              options={windowSizeOptions}
                             />
                           </div>
                           <div className="flex flex-wrap items-center justify-between gap-2">

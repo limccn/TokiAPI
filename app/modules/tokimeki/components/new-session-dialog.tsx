@@ -12,6 +12,7 @@ import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { formatDateTime } from "@/lib/format";
 import { useCreateTokimekiToken } from "../hooks/use-create-tokimeki-token";
+import { useWindowSizeOptions } from "../hooks/use-window-size-options";
 import { useCreateTokimekiInvite } from "../hooks/use-tokimeki-invites";
 import { type ShellKind } from "../lib/attach-command";
 import { ACP_COMMANDS, buildHostCommand, type AgentKind } from "../lib/host-command";
@@ -31,18 +32,12 @@ import {
 } from "../lib/session-token";
 import { buildShareMessage } from "../lib/share-message";
 import { TTL_OPTIONS, ttlSeconds, type TtlPreset } from "../lib/ttl-options";
+import type { WindowSizePreset } from "../lib/window-size";
 import type { InviteMode } from "../types";
 import { CopyButton } from "./copy-button";
 
 type CreationMode = "full" | "invite";
-type WindowSizePreset = "auto" | "80x24" | "120x40";
 type ResultTab = "link" | "command";
-
-const WINDOW_SIZE_OPTIONS: ReadonlyArray<{ id: WindowSizePreset; label: string }> = [
-  { id: "auto", label: "Auto" },
-  { id: "80x24", label: "80×24" },
-  { id: "120x40", label: "120×40" },
-];
 
 const VISIBLE_ACP_COMMANDS = ACP_COMMANDS.filter((entry) => entry.id !== "custom");
 
@@ -70,6 +65,7 @@ export function NewSessionDialog({
   const [passcodeOn, setPasscodeOn] = useState(false);
   const [passcodeValue, setPasscodeValue] = useState("");
   const [windowSize, setWindowSize] = useState<WindowSizePreset>("auto");
+  const windowSizeOptions = useWindowSizeOptions(windowSize, setWindowSize);
   const [allowWeb, setAllowWeb] = useState(true);
   const [inviteMode, setInviteMode] = useState<InviteMode>("viewer");
   const [ttl, setTtl] = useState<TtlPreset>("24");
@@ -352,7 +348,7 @@ export function NewSessionDialog({
                   value={windowSize}
                   onChange={setWindowSize}
                   ariaLabel="Window size"
-                  options={WINDOW_SIZE_OPTIONS}
+                  options={windowSizeOptions}
                 />
               </div>
             )}
