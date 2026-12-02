@@ -37,12 +37,19 @@ const DEFAULT_LINK_TTL_SECONDS = 24 * 60 * 60;
 export interface ShareSessionDialogProps {
   readonly invite: InviteSummaryOutput;
   readonly relayUrl: string;
+  /** Called after a share link exists, so list pages can reveal it. */
+  readonly onCreated?: () => void;
   readonly onClose: () => void;
 }
 
 type ShareTab = "link" | "command";
 
-export function ShareSessionDialog({ invite, relayUrl, onClose }: ShareSessionDialogProps) {
+export function ShareSessionDialog({
+  invite,
+  relayUrl,
+  onCreated,
+  onClose,
+}: ShareSessionDialogProps) {
   const createInvite = useCreateTokimekiInvite();
   const inviteToken = useTokimekiInviteToken();
 
@@ -74,10 +81,13 @@ export function ShareSessionDialog({ invite, relayUrl, onClose }: ShareSessionDi
         passcodeRequired: invite.passcodeRequired,
       });
       setCreated(result.invite);
+      // The new invite is active and newest-first; let the list reveal it even
+      // when the current filter or page would hide it.
+      onCreated?.();
     } catch (error) {
       setLinkError(error instanceof Error ? error.message : "Failed to create link");
     }
-  }, [createInvite, invite]);
+  }, [createInvite, invite, onCreated]);
 
   // One click on Share creates the link immediately (default TTL); the dialog shows it.
   useEffect(() => {
