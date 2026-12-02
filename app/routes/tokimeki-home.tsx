@@ -428,6 +428,12 @@ export default function TokimekiHomePage() {
         signedIn && sessionTokenOverride.length > 0
           ? sessionTokenOverride
           : generateSessionToken();
+      // Same option set for signed-in and anonymous hosts: the command/config/share
+      // builders consume it without branching on identity.
+      const options: HostOptions = {
+        ...(passcodeOn ? { passcode } : {}),
+        ...(windowSize !== "auto" ? { windowSize } : {}),
+      };
       let hostToken: string;
       let namespace: string;
       let sessionName: string;
@@ -462,7 +468,7 @@ export default function TokimekiHomePage() {
         });
         inviteUrl = invite.invite.url;
       } else {
-        const anonymous = await anonHost.mutateAsync();
+        const anonymous = await anonHost.mutateAsync({ passcodeRequired: passcodeOn });
         hostToken = anonymous.token;
         namespace = anonymous.namespace;
         sessionName = anonymous.session;
@@ -478,12 +484,7 @@ export default function TokimekiHomePage() {
         expiresAt,
         anonymous: !signedIn,
         allowWeb: signedIn ? allowWeb : true,
-        options: signedIn
-          ? {
-              ...(passcodeOn ? { passcode } : {}),
-              ...(windowSize !== "auto" ? { windowSize } : {}),
-            }
-          : {},
+        options,
       });
       // Bug fix (11-22 user report): going back and switching flows must not show the
       // previous flow's result card (host token leaking into the attach view).
@@ -944,77 +945,82 @@ export default function TokimekiHomePage() {
                     <hr className="border-border" />
 
                     {signedIn ? (
-                      <>
-                        <OptionSection title="Session">
-                          <EditableField
-                            id="hub-session-name"
-                            label="Session name"
-                            value={sessionSlugValue}
-                            placeholder="Auto-generated on Generate"
-                            prefix={namespaceValue}
-                            onChange={handleSessionNameChange}
-                            onRegenerate={regenerateSessionName}
+                      <OptionSection title="Session">
+                        <EditableField
+                          id="hub-session-name"
+                          label="Session name"
+                          value={sessionSlugValue}
+                          placeholder="Auto-generated on Generate"
+                          prefix={namespaceValue}
+                          onChange={handleSessionNameChange}
+                          onRegenerate={regenerateSessionName}
+                        />
+                        <EditableField
+                          id="hub-session-token"
+                          label="Session token"
+                          value={tokenValue}
+                          placeholder="Auto-generated on Generate"
+                          inputMode="numeric"
+                          onChange={setTokenValue}
+                          onRegenerate={() => setTokenValue(generateSessionToken())}
+                        />
+                      </OptionSection>
+                    ) : null}
+
+                    {/* Passcode and window size are safe for anonymous hosts: the passcode
+                        is relay-enforced and never leaves this page; the window size only
+                        becomes a TOKIMEKI_WINDOW_SIZE host env value. */}
+                    <OptionSection
+                      title="Passcode"
+                      trailing={
+                        // preventDefault keeps the click from toggling the <details>.
+                        <span onClick={(event) => event.preventDefault()}>
+                          <Switch
+                            checked={passcodeOn}
+                            onCheckedChange={(next) => {
+                              setPasscodeOn(next);
+                              if (next && passcodeValue.trim().length === 0) {
+                                setPasscodeValue(generatePasscode());
+                              }
+                            }}
+                            aria-label="Enable passcode"
                           />
+                        </span>
+                      }
+                    >
+                      {passcodeOn ? (
+                        <>
                           <EditableField
-                            id="hub-session-token"
-                            label="Session token"
-                            value={tokenValue}
-                            placeholder="Auto-generated on Generate"
+                            id="hub-passcode"
+                            label="Passcode"
+                            value={passcodeValue}
                             inputMode="numeric"
-                            onChange={setTokenValue}
-                            onRegenerate={() => setTokenValue(generateSessionToken())}
+                            onChange={setPasscodeValue}
+                            onRegenerate={() => setPasscodeValue(generatePasscode())}
                           />
-                        </OptionSection>
+                          <p className="text-xs text-muted-foreground">
+                            6 digits. Attaching the share link will require it.
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">
+                          Off — anyone with the link can attach.
+                        </p>
+                      )}
+                    </OptionSection>
 
-                        <OptionSection
-                          title="Passcode"
-                          trailing={
-                            // preventDefault keeps the click from toggling the <details>.
-                            <span onClick={(event) => event.preventDefault()}>
-                              <Switch
-                                checked={passcodeOn}
-                                onCheckedChange={(next) => {
-                                  setPasscodeOn(next);
-                                  if (next && passcodeValue.trim().length === 0) {
-                                    setPasscodeValue(generatePasscode());
-                                  }
-                                }}
-                                aria-label="Enable passcode"
-                              />
-                            </span>
-                          }
-                        >
-                          {passcodeOn ? (
-                            <>
-                              <EditableField
-                                id="hub-passcode"
-                                label="Passcode"
-                                value={passcodeValue}
-                                inputMode="numeric"
-                                onChange={setPasscodeValue}
-                                onRegenerate={() => setPasscodeValue(generatePasscode())}
-                              />
-                              <p className="text-xs text-muted-foreground">
-                                6 digits. Attaching the share link will require it.
-                              </p>
-                            </>
-                          ) : (
-                            <p className="text-xs text-muted-foreground">
-                              Off — anyone with the link can attach.
-                            </p>
-                          )}
-                        </OptionSection>
-
-                        <OptionSection title="Advanced options">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-xs font-medium">Window size</span>
-                            <MiniSegment
-                              value={windowSize}
-                              onChange={setWindowSize}
-                              ariaLabel="Window size"
-                              options={windowSizeOptions}
-                            />
-                          </div>
+                    <OptionSection title="Advanced options">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-medium">Window size</span>
+                        <MiniSegment
+                          value={windowSize}
+                          onChange={setWindowSize}
+                          ariaLabel="Window size"
+                          options={windowSizeOptions}
+                        />
+                      </div>
+                      {signedIn ? (
+                        <>
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-xs font-medium">
                               Browser access
@@ -1049,9 +1055,11 @@ export default function TokimekiHomePage() {
                               options={TTL_OPTIONS}
                             />
                           </div>
-                        </OptionSection>
-                      </>
-                    ) : (
+                        </>
+                      ) : null}
+                    </OptionSection>
+
+                    {signedIn ? null : (
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed px-3 py-2.5 text-sm text-muted-foreground">
                         More options available
                         <Link

@@ -96,6 +96,11 @@ export const attachInputSchema = z.object({
   code: z.string().trim().min(1).max(64),
 });
 
+/** anon-host 的可选正文：body 可缺省（旧客户端无 body 调用必须继续工作）。 */
+export const anonHostInputSchema = z.object({
+  passcodeRequired: z.boolean().default(false),
+});
+
 export const attachOutputSchema = z.object({
   success: z.literal(true),
   session: z.string(),
@@ -111,5 +116,6 @@ export const namespaceOutputSchema = z.object({
 });
 
 export type CreateInviteInput = z.infer<typeof createInviteInputSchema>;
+export type AnonHostInput = z.infer<typeof anonHostInputSchema>;
 export type InviteSummaryOutput = z.infer<typeof inviteSummarySchema>;
 export type AttachInput = z.infer<typeof attachInputSchema>;

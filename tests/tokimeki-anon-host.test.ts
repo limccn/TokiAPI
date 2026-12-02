@@ -39,13 +39,13 @@ function withTokimeki<T>(fn: () => Promise<T>): Promise<T> {
   return withSwitch("TOKIMEKI_JWT_PRIVATE_JWK", privateJwkJson, fn);
 }
 
-function anonHost(ip?: string): Promise<Response> {
+function anonHost(ip?: string, body: unknown = {}): Promise<Response> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (ip !== undefined) headers["cf-connecting-ip"] = ip;
   return selfFetch("http://localhost/api/tokimeki/anon-host", {
     method: "POST",
     headers,
-    body: "{}",
+    body: JSON.stringify(body),
   });
 }
 
@@ -86,8 +86,67 @@ describe("POST /api/tokimeki/anon-host", () => {
       expect(invite?.createdBy).toBeNull();
       expect(invite?.mode).toBe("viewer");
       expect(invite?.allowWeb).toBe(true);
+      expect(invite?.passcodeRequired).toBe(false);
       expect(invite?.namespace).toBe(body.namespace);
       expect(await db.select().from(tokimekiTokens)).toHaveLength(0);
+    });
+  });
+
+  it("persists passcodeRequired=true and exposes it on both attach faces", async () => {
+    await withTokimeki(async () => {
+      const res = await anonHost("203.0.113.11", { passcodeRequired: true });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        session: string;
+        inviteUrl: string;
+      };
+
+      const db = createDb(env);
+      const invite = await db.query.tokimekiInvites.findFirst({
+        where: eq(tokimekiInvites.session, body.session),
+      });
+      expect(invite?.passcodeRequired).toBe(true);
+
+      const code = body.inviteUrl.split("#t-")[1] ?? "";
+      expect(code).toHaveLength(16);
+
+      for (const path of ["/api/tokimeki/attach", "/api/tokimeki/attach/cli"]) {
+        const attach = await selfFetch(`http://localhost${path}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code }),
+        });
+        expect(attach.status).toBe(200);
+        const attachBody = (await attach.json()) as { passcodeRequired: boolean };
+        expect(attachBody.passcodeRequired).toBe(true);
+      }
+    });
+  });
+
+  it("accepts a request with no body (backward compatible)", async () => {
+    await withTokimeki(async () => {
+      const res = await selfFetch("http://localhost/api/tokimeki/anon-host", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "cf-connecting-ip": "203.0.113.12",
+        },
+      });
+      expect(res.status).toBe(200);
+    });
+  });
+
+  it("rejects a malformed body without creating an invite", async () => {
+    await withTokimeki(async () => {
+      const db = createDb(env);
+      const before = (await db.select().from(tokimekiInvites)).length;
+      for (const body of [{ passcodeRequired: "yes" }, [], { passcodeRequired: 1 }]) {
+        const res = await anonHost("203.0.113.13", body);
+        expect(res.status).toBe(400);
+        const errorBody = (await res.json()) as { error?: { message?: string } };
+        expect(errorBody.error?.message).toBe("Invalid request body");
+      }
+      expect((await db.select().from(tokimekiInvites)).length).toBe(before);
     });
   });
 

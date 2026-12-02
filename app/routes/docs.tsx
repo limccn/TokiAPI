@@ -1226,13 +1226,15 @@ tokimeki claude`}
                     </li>
                     <li>
                       In step 2 choose <span className="font-medium text-foreground">Host</span>,
-                      then pick Platform / Shell / ACP. Signed-in hosts can expand Session (name and
-                      token), Passcode (6 digits), and Advanced (window size, browser access,
-                      viewer/listener mode, share-link TTL 1h / 8h / 24h / 7d).
+                      then pick Platform / Shell / ACP. Both signed-in and anonymous hosts can
+                      expand Passcode (6 digits) and Advanced (window size). Signed-in hosts can
+                      additionally expand Session (name and token) and get browser access,
+                      viewer/listener mode, and share-link TTL 1h / 8h / 24h / 7d.
                     </li>
                     <li>
                       Anonymous visitors get a 4-character namespace and a Host JWT valid for 24
-                      hours by default (<Code>TOKIMEKI_ANON_HOST_TTL_SECONDS</Code>).
+                      hours by default (<Code>TOKIMEKI_ANON_HOST_TTL_SECONDS</Code>); they can
+                      still enable a passcode and pick a window size.
                     </li>
                     <li>
                       Step 3 shows the command, the share link, and a{" "}

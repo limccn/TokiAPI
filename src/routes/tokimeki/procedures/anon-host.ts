@@ -14,6 +14,7 @@ import {
   readTokimekiJwtConfig,
   signHostJwt,
 } from "../lib/jwt";
+import { anonHostInputSchema } from "../types";
 
 export async function anonHostHandler(c: Context<AppEnv>): Promise<Response> {
   const logger = c.get("logger");
@@ -21,6 +22,15 @@ export async function anonHostHandler(c: Context<AppEnv>): Promise<Response> {
   if (config === null) {
     return c.json({ error: { message: "Tokimeki is not configured" } }, 503);
   }
+
+  // Body 可选（兼容既有“无 body”调用）：空 body / 畸形 JSON 都退化为缺省值；
+  // 只有正文不是对象或字段类型错误才算 400。passcode 明文不走服务端（relay 是强制点）。
+  const rawBody = await c.req.json().catch(() => null);
+  const parsed = anonHostInputSchema.safeParse(rawBody ?? {});
+  if (!parsed.success) {
+    return c.json({ error: { message: "Invalid request body" } }, 400);
+  }
+  const { passcodeRequired } = parsed.data;
 
   const namespace = generateReadableCode(4);
   const slug = generateWordSlug();
@@ -44,7 +54,7 @@ export async function anonHostHandler(c: Context<AppEnv>): Promise<Response> {
     session,
     mode: "viewer",
     allowWeb: true,
-    passcodeRequired: false,
+    passcodeRequired,
     ttlSeconds: DEFAULT_INVITE_TTL_SECONDS,
   });
 
@@ -52,6 +62,7 @@ export async function anonHostHandler(c: Context<AppEnv>): Promise<Response> {
   logger.info("tokimeki_anon_host_created", {
     namespace,
     session,
+    passcodeRequired,
     inviteRowId: invite.row.id,
     expiresAt: signed.expiresAt,
   });
