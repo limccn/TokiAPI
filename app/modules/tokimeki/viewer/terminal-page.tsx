@@ -580,9 +580,22 @@ export default function TerminalPage() {
     }
   };
 
+  /**
+   * Grow the composer to its content. CSS `max-height` is the only cap (the
+   * inline height may exceed it; the browser clamps and scrolls internally),
+   * and the border is added back because `scrollHeight` excludes it.
+   */
   const resizeComposer = (element: HTMLTextAreaElement): void => {
     element.style.height = "auto";
-    element.style.height = `${Math.min(element.scrollHeight, 112)}px`;
+    const border = element.offsetHeight - element.clientHeight;
+    element.style.height = `${element.scrollHeight + border}px`;
+  };
+
+  /** Put the caret and the internal scroll at the end of the draft. */
+  const revealComposerEnd = (element: HTMLTextAreaElement): void => {
+    const end = element.value.length;
+    element.setSelectionRange(end, end);
+    element.scrollTop = element.scrollHeight;
   };
 
   const showSystemKeyboard = (): void => {
@@ -590,10 +603,21 @@ export default function TerminalPage() {
     // Safari only opens the native keyboard for focus inside a user gesture.
     flushSync(() => setSystemKeyboardVisible(true));
     const composer = composerRef.current;
-    if (composer !== null) {
-      resizeComposer(composer);
-      composer.focus();
-    }
+    if (composer === null) return;
+    resizeComposer(composer);
+    composer.focus();
+    // A remount loses the textarea's native selection/scroll state: focus puts
+    // the caret at offset 0, so the tail of a multi-line draft stays hidden
+    // behind the composer's max-height. Restore the end explicitly.
+    revealComposerEnd(composer);
+    // The soft keyboard may resize the viewport right after focus; re-measure
+    // once the layout settles so the height matches the focused state.
+    requestAnimationFrame(() => {
+      const current = composerRef.current;
+      if (current === null || document.activeElement !== current) return;
+      resizeComposer(current);
+      revealComposerEnd(current);
+    });
   };
 
   const hideSystemKeyboard = (): void => {
@@ -619,8 +643,9 @@ export default function TerminalPage() {
     requestAnimationFrame(() => {
       const composer = composerRef.current;
       if (composer !== null) {
-        composer.style.height = "auto";
+        resizeComposer(composer);
         composer.focus();
+        revealComposerEnd(composer);
       }
     });
   };
@@ -704,13 +729,16 @@ export default function TerminalPage() {
               {passcodeError}
             </p>
           )}
+          {/* Keep this at >=16px (text-base): iOS WebKit auto-zooms the visual
+              viewport when a focused field computes below 16px, and the zoom
+              survives blur/submit — the following live view would stay clipped. */}
           <input
             type="password"
             autoComplete="off"
             aria-label="Session passcode"
             value={passcode}
             onChange={(event) => setPasscode(event.target.value)}
-            className="w-full rounded-md border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm outline-none focus:border-neutral-500"
+            className="w-full rounded-md border border-neutral-700 bg-neutral-900 px-3 py-2 text-base outline-none focus:border-neutral-500"
             placeholder="Passcode"
           />
           <p className="text-xs text-neutral-500">
@@ -849,7 +877,9 @@ export default function TerminalPage() {
                   autoCapitalize="off"
                   autoCorrect="off"
                   spellCheck={false}
-                  className="max-h-28 min-h-11 flex-1 resize-none rounded-md border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm outline-none placeholder:text-neutral-400 focus:border-neutral-500"
+                  // >=16px (text-base) prevents the iOS focus auto-zoom; min-w-0
+                  // keeps the fixed-size Send button inside the composer row.
+                  className="max-h-36 min-h-11 min-w-0 flex-1 resize-none rounded-md border border-neutral-700 bg-neutral-900 px-3 py-2 text-base outline-none placeholder:text-neutral-400 focus:border-neutral-500"
                 />
                 <button
                   type="button"

@@ -94,3 +94,19 @@ html {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* iOS WebKit（Safari 与 iOS 上的 Chrome）在聚焦**计算字号 <16px** 的可编辑控件时，会把
+   visual viewport 自动放大（约 1.45–1.5×），且失焦/提交后不还原——viewer 的固定网格按
+   layout viewport 缩放，页面会被裁切、发送按钮出屏。修复不是关掉 pinch-zoom（不写
+   maximum-scale / user-scalable，WCAG 1.4.4），而是把触屏设备上的表单控件统一钉到
+   >=16px：viewer 的 composer/passcode 已显式 text-base，这里覆盖共享 Input/Textarea/
+   Select、hub 的 text-xs slug 等其余入口，防止粘滞缩放经同文档导航带进 viewer。
+   `!important` 用于压过 Tailwind 的 .text-sm/.text-xs 工具类；桌面（pointer: fine）不受影响。
+   Android Chrome 不做输入聚焦自动缩放，此规则对其无害。 */
+@media (hover: none) and (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: max(16px, 1em) !important;
+  }
+}
