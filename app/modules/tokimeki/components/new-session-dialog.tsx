@@ -47,6 +47,8 @@ export interface NewSessionDialogProps {
   readonly namespace: string | undefined;
   readonly relayUrl: string;
   readonly enabled: boolean;
+  /** Called after a new invite exists, so list pages can reveal it (filter/page reset). */
+  readonly onCreated?: () => void;
 }
 
 export function NewSessionDialog({
@@ -55,6 +57,7 @@ export function NewSessionDialog({
   namespace,
   relayUrl,
   enabled,
+  onCreated,
 }: NewSessionDialogProps) {
   const createInvite = useCreateTokimekiInvite();
   const createToken = useCreateTokimekiToken();
@@ -182,6 +185,9 @@ export function NewSessionDialog({
         expiresAt: inviteResult.invite.expiresAt,
       });
       setResultTab("link");
+      // The new invite is active and newest-first; reveal it even if the list
+      // behind the dialog is on a later page or a non-active filter.
+      onCreated?.();
       if (inviteOnly) {
         setHostToken(null);
         setHostTokenExpiresAt(null);
