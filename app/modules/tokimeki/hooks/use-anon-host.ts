@@ -10,13 +10,18 @@ export interface AnonHostResult {
   expiresAt: string;
 }
 
+export interface AnonHostInput {
+  /** 让匿名邀请告诉兑换方需要 passcode（明文不经过服务端）。 */
+  passcodeRequired?: boolean;
+}
+
 /** POST /api/tokimeki/anon-host — 公开；一次返回匿名 Host JWT 与 invite URL。 */
 export function useAnonHost() {
   return useMutation({
-    mutationFn: () =>
+    mutationFn: (input: AnonHostInput = {}) =>
       apiFetch<AnonHostResult>("/api/tokimeki/anon-host", {
         method: "POST",
-        body: "{}",
+        body: JSON.stringify(input),
       }),
   });
 }
