@@ -6,11 +6,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { CommandBlock } from "@/components/ui/command-block";
 import { MiniSegment } from "@/components/ui/mini-segment";
 
-type SetupMode = "env" | "config";
+type SetupMode = "env" | "config" | "credential";
 
 const MODE_OPTIONS: ReadonlyArray<{ id: SetupMode; label: string }> = [
   { id: "env", label: "Environment variables" },
   { id: "config", label: "Config file" },
+  { id: "credential", label: "Credential line" },
 ];
 
 export interface TokenSetupGuideProps {
@@ -47,6 +48,9 @@ export function TokenSetupGuide({ namespace, relayUrl }: TokenSetupGuideProps) {
     2,
   );
 
+  // The plaintext token is unavailable on this page, so show the format only.
+  const credentialBlock = [namespaceValue, "<host-jwt>", relayValue].join("\t");
+
   return (
     <Card className="mt-6">
       <CardHeader>
@@ -77,16 +81,36 @@ export function TokenSetupGuide({ namespace, relayUrl }: TokenSetupGuideProps) {
               record it in your shell history; clear that entry afterwards.
             </p>
           </div>
-        ) : (
+        ) : mode === "config" ? (
           <div className="space-y-2">
             <CommandBlock key={configBlock} value={configBlock} />
             <p className="text-xs text-muted-foreground">
-              Save the object as <code className="font-mono">~/.tokimeki/config.json</code>. The CLI
-              reads this file and never writes it back. On macOS and Linux run{" "}
+              Save the object as <code className="font-mono">~/.tokimeki/config.json</code>. Tokimeki 0.1.12+
+              keeps host identity in <code className="font-mono">~/.tokimeki/credentials</code> and{" "}
+              may remove legacy host keys from this file on migration. On macOS and Linux run{" "}
               <code className="font-mono">chmod 600 ~/.tokimeki/config.json</code> when it contains
               credentials. Keys must start with <code className="font-mono">TOKIMEKI_</code>;
-              unknown keys are ignored. Precedence is explicit environment variables &gt;{" "}
-              <code className="font-mono">TOKIMEKI_CONFIG</code> &gt; this file.
+              unknown keys are ignored. Tokimeki 0.1.12+ also supports{" "}
+              <code className="font-mono">tokimeki login</code> and{" "}
+              <code className="font-mono">tokimeki relay</code> for stored credentials. Precedence
+              is explicit environment variables &gt; <code className="font-mono">--config</code>/{" "}
+              <code className="font-mono">TOKIMEKI_CONFIG_FILE</code> &gt;{" "}
+              <code className="font-mono">TOKIMEKI_CONFIG</code> &gt; stored credentials &gt; this file.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <CommandBlock key={credentialBlock} value={credentialBlock} />
+            <p className="text-xs text-muted-foreground">
+              Tokimeki 0.1.12+ stores host identity as one tab-separated line in{" "}
+              <code className="font-mono">~/.tokimeki/credentials</code> (0600) and non-secret
+              metadata in <code className="font-mono">~/.tokimeki/relay.json</code>. Save the line
+              as a 0600 file and run{" "}
+              <code className="font-mono">tokimeki relay import --provider tokiAPI &lt;file&gt;</code>;
+              import merges by relay + namespace and does not wipe unrelated lines. Without{" "}
+              <code className="font-mono">--provider tokiAPI</code>, the line has no TokiAPI share
+              metadata. The plaintext token is not recoverable on this page, so only the format is
+              shown.
             </p>
           </div>
         )}

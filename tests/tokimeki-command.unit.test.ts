@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { buildAttachCommand, isSafeCommandValue } from "../app/modules/tokimeki/lib/attach-command";
 import {
+  buildCredentialLine,
   buildHostCommand,
   buildHostConfigEnvelope,
 } from "../app/modules/tokimeki/lib/host-command";
@@ -90,10 +91,10 @@ describe("buildHostCommand", () => {
     expect(command).toContain("TOKIMEKI_PASSCODE='hunter2@'");
   });
 
-  it("builds a v2 config envelope and config-mode commands", () => {
+  it("builds a version 1 config envelope and config-mode commands", () => {
     const envelope = JSON.parse(buildHostConfigEnvelope(BASE)) as Record<string, unknown>;
     expect(envelope).toMatchObject({
-      v: 2,
+      version: 1,
       relayUrl: RELAY,
       token: TOKEN,
       namespace: "abcde",
@@ -113,6 +114,15 @@ describe("buildHostCommand", () => {
     expect(cmd.startsWith('set "TOKIMEKI_CONFIG={')).toBe(true);
     expect(cmd.endsWith("\ntokimeki claude")).toBe(true);
     expect(cmd.split("\n")).toHaveLength(2);
+  });
+
+  it("builds one tab-separated credential line for ~/.tokimeki/credentials", () => {
+    expect(buildCredentialLine({ relayUrl: RELAY, token: TOKEN, namespace: "abcde" })).toBe(
+      `abcde\t${TOKEN}\t${RELAY}`,
+    );
+    expect(() =>
+      buildCredentialLine({ relayUrl: RELAY, token: "bad token", namespace: "abcde" }),
+    ).toThrow();
   });
 
   it("rejects shell-unsafe values and missing custom commands", () => {

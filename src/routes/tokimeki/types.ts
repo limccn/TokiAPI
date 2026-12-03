@@ -61,6 +61,27 @@ export const createInviteInputSchema = z.object({
   passcodeRequired: z.boolean().default(false),
 });
 
+/** Host-JWT-authenticated share invite (0.1.12 CLI share output). */
+export const hostInviteInputSchema = z.object({
+  session: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, "Invalid session id"),
+  mode: inviteModeSchema.default("viewer"),
+  ttlSeconds: z.number().int().min(60).max(604_800).default(86_400),
+  allowWeb: z.boolean().default(true),
+  passcodeRequired: z.boolean().default(false),
+});
+
+export const hostInviteOutputSchema = z.object({
+  success: z.literal(true),
+  webUrl: z.string(),
+  attachPageUrl: z.string(),
+  expiresAt: z.string(),
+});
+
 export const inviteSummarySchema = z.object({
   id: z.number().int(),
   session: z.string(),
@@ -116,6 +137,8 @@ export const namespaceOutputSchema = z.object({
 });
 
 export type CreateInviteInput = z.infer<typeof createInviteInputSchema>;
+export type HostInviteInput = z.infer<typeof hostInviteInputSchema>;
+export type HostInviteOutput = z.infer<typeof hostInviteOutputSchema>;
 export type AnonHostInput = z.infer<typeof anonHostInputSchema>;
 export type InviteSummaryOutput = z.infer<typeof inviteSummarySchema>;
 export type AttachInput = z.infer<typeof attachInputSchema>;

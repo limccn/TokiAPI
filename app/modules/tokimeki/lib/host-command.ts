@@ -115,10 +115,10 @@ export type HostConfigInput = Omit<
   "shell" | "agent" | "customCommand" | "mode"
 >;
 
-/** Build the TOKIMEKI_CONFIG JSON envelope (v2) from the host inputs. */
+/** Build the portable TOKIMEKI_CONFIG JSON envelope (version 1). */
 export function buildHostConfigEnvelope(input: HostConfigInput): string {
   const envelope: Record<string, unknown> = {
-    v: 2,
+    version: 1,
     relayUrl: safe("relayUrl", input.relayUrl),
     token: safe("token", input.token),
     namespace: safe("namespace", input.namespace),
@@ -135,6 +135,24 @@ export function buildHostConfigEnvelope(input: HostConfigInput): string {
     envelope.windowTui = safe("windowTui", input.windowTui);
   }
   return JSON.stringify(envelope);
+}
+
+/**
+ * One line for `~/.tokimeki/credentials`:
+ * `namespace<TAB>token<TAB>relayUrl`.
+ *
+ * The CLI treats this file as authoritative; the line contains a Host JWT and
+ * must be copied/downloaded as a capability secret, never logged or prefilled
+ * into a URL.
+ */
+export function buildCredentialLine(
+  input: Pick<HostConfigInput, "relayUrl" | "token" | "namespace">,
+): string {
+  return [
+    safe("namespace", input.namespace),
+    safe("token", input.token),
+    safe("relayUrl", input.relayUrl),
+  ].join("\t");
 }
 
 function renderConfigCommand(

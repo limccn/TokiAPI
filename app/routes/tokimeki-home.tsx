@@ -46,6 +46,7 @@ import {
 import { normalizeSessionSlug } from "@/modules/tokimeki/lib/session-input";
 import {
   ACP_COMMANDS,
+  buildCredentialLine,
   buildHostCommand,
   buildHostConfigEnvelope,
   type AgentKind,
@@ -294,6 +295,15 @@ export default function TokimekiHomePage() {
       : location.pathname === "/tokimeki/attach"
         ? "attach"
         : null;
+  // `/tokimeki/attach#t-<code>` is the CLI's attachPageUrl. The code lives only
+  // in the fragment; render/download the QR entirely client-side.
+  const sharedInviteCode = /^#t-[2356789abcdefghjkmnpqrstuvwxyz]{16}$/u.test(location.hash)
+    ? location.hash.slice(3)
+    : null;
+  const sharedWebUrl =
+    sharedInviteCode === null || typeof window === "undefined"
+      ? null
+      : `${window.location.origin}/#t-${sharedInviteCode}`;
   const hubTitle =
     focus === "host" ? "Tokimeki · Host" : focus === "attach" ? "Tokimeki · Attach" : "Tokimeki";
   const hubDescription =
@@ -637,7 +647,7 @@ export default function TokimekiHomePage() {
     setStep(focus === null ? 1 : 2);
   };
 
-  // JSON config (TOKIMEKI_CONFIG v2 envelope) built from the same inputs as the
+  // JSON config (TOKIMEKI_CONFIG version 1 envelope) built from the same inputs as the
   // rendered env command — incl. passcode / windowSize when set — as a file download.
   const downloadJsonConfig = (event: React.MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault();
@@ -665,6 +675,45 @@ export default function TokimekiHomePage() {
       );
     }
   };
+
+  // 0.1.12 credential line: one tab-separated line for ~/.tokimeki/credentials.
+  // It contains the Host JWT, so keep the config-file mode and this artifact as
+  // explicit user actions (copy/download), never background uploads.
+  const downloadCredentialLine = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    if (hostResult === null) return;
+    setConfigDownloadError(null);
+    try {
+      const line = buildCredentialLine({
+        relayUrl,
+        token: hostResult.token,
+        namespace: hostResult.namespace,
+      });
+      const url = URL.createObjectURL(new Blob([`${line}\n`], { type: "text/plain" }));
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${hostResult.namespace}.credential`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setConfigDownloadError(
+        error instanceof Error ? error.message : "Could not build the credential line",
+      );
+    }
+  };
+
+  let credentialLine: string | null = null;
+  if (hostResult !== null && relayUrl.length > 0) {
+    try {
+      credentialLine = buildCredentialLine({
+        relayUrl,
+        token: hostResult.token,
+        namespace: hostResult.namespace,
+      });
+    } catch {
+      credentialLine = null;
+    }
+  }
 
   let hostCommand: string | null = null;
   let hostCommandError: string | null = null;
@@ -757,6 +806,26 @@ export default function TokimekiHomePage() {
             TOKIMEKI_RELAY_URL is not configured; commands cannot be generated.
           </p>
         ) : null}
+
+        {sharedWebUrl === null ? null : (
+          <Card className="mb-4 overflow-hidden rounded-xl">
+            <CardContent className="flex flex-col items-center gap-3 p-5">
+              <p className="text-sm font-medium">Share this session</p>
+              <QrCode
+                value={sharedWebUrl}
+                size={168}
+                caption="Scan to open in a browser"
+                downloadName="tokimeki-share-qr.svg"
+              />
+              <div className="w-full">
+                <CommandBlock value={sharedWebUrl} />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                This QR and link are capability secrets; share them only with the intended viewer.
+              </p>
+            </CardContent>
+          </Card>
+        )}
 
         <Card className="overflow-hidden rounded-xl">
           <CardContent className="p-5">
@@ -1202,6 +1271,27 @@ export default function TokimekiHomePage() {
                 <p className="text-sm text-destructive">
                   {hostCommandError ?? "Could not render the command."}
                 </p>
+              )}
+
+              {credentialLine === null ? null : (
+                <>
+                  <p className="pt-1 text-sm font-medium">Credential file (tokimeki 0.1.12+)</p>
+                  <p className="text-xs text-muted-foreground">
+                    Append this line to <code>~/.tokimeki/credentials</code> (0600), or import it
+                    with <code>tokimeki relay import --provider tokiAPI &lt;file&gt;</code>. It is a capability secret.
+                  </p>
+                  <CommandBlock value={credentialLine} />
+                  <p className="text-xs text-muted-foreground">
+                    <a
+                      className="inline-block py-1 text-xs text-muted-foreground underline underline-offset-2"
+                      href="#"
+                      onClick={downloadCredentialLine}
+                    >
+                      Download
+                    </a>{" "}
+                    the credential line
+                  </p>
+                </>
               )}
 
               <p className="pt-1 text-sm font-medium">Share link</p>

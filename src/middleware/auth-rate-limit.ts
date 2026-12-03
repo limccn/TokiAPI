@@ -78,6 +78,8 @@ const BUCKET_BY_PATH: ReadonlyMap<string, AuthRateLimitBucket> = new Map([
   ["/api/tokimeki/attach/cli", "credential"],
   // 11-18-tokimeki-getting-started：匿名 host 签发独立桶（10 次/60s/IP）。
   ["/api/tokimeki/anon-host", "tokimeki-anon"],
+  // 0.1.12：Host JWT 分享 invite 与匿名签发共享写入/签名成本。
+  ["/api/tokimeki/host/invite", "tokimeki-anon"],
   // v1.7 R4：浏览器 WebSocket 代理独立桶（30 次/60s/IP）。一次性 ticket 在
   // wsHandler 内消费；限流在中间件层，超限不会消费 ticket。
   ["/api/tokimeki/ws", "tokimeki-ws"],

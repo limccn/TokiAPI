@@ -1199,15 +1199,21 @@ tokimeki claude`}
                       <Code>tokimeki run -- &lt;cmd&gt;</Code> for any other TUI command.
                     </li>
                     <li>
-                      <Code>TOKIMEKI_CONFIG</Code> accepts the JSON envelope from{" "}
+                      <Code>TOKIMEKI_CONFIG</Code> accepts the version 1 JSON envelope from{" "}
                       <Code>tokimeki-config.json</Code> instead of the separate variables. Explicit
                       environment variables win over config values. The downloaded file contains the
                       same host credential as the command block — store or delete it like the block.
                     </li>
                     <li>
+                      Tokimeki 0.1.12+ can import the displayed credential line with{" "}
+                      <Code>tokimeki relay import --provider tokiAPI &lt;file&gt;</Code>; the line is{" "}
+                      <Code>namespace&lt;TAB&gt;token&lt;TAB&gt;relayUrl</Code>. The JSON config-file
+                      mode remains available.
+                    </li>
+                    <li>
                       Press <Code>F12</Code> (or the configured invite key) in the host viewport to
-                      show the viewer-config overlay again. The overlay contains the session token —
-                      treat it as a secret.
+                      show the viewer-config overlay again, including the share web URL when one
+                      exists. The overlay contains the session token — treat it as a secret.
                     </li>
                     <li>
                       Fixed-window TUIs default to <Code>TOKIMEKI_WINDOW_TUI=claude,pi</Code> at{" "}
@@ -1237,9 +1243,10 @@ tokimeki claude`}
                       still enable a passcode and pick a window size.
                     </li>
                     <li>
-                      Step 3 shows the command, the share link, and a{" "}
-                      <Code>tokimeki-config.json</Code> download. The browser only generates
-                      credentials and the command — the PTY itself still runs in your terminal.
+                      Step 3 shows the command, the share link, a credential-file line (0.1.12+),
+                      and a version 1 <Code>tokimeki-config.json</Code> download. The browser only
+                      generates credentials and the command — the PTY itself still runs in your
+                      terminal.
                     </li>
                   </ol>
                 </DocSubSection>
@@ -1392,7 +1399,19 @@ tokimeki attach --listen`}
                         <Code>POST /api/tokimeki/anon-host</Code>
                       </TableCell>
                       <TableCell className="align-top">Public</TableCell>
-                      <TableCell className="align-top">Anonymous host JWT and invite.</TableCell>
+                      <TableCell className="align-top">
+                        Anonymous host JWT and share URLs.
+                      </TableCell>
+                    </TableRow>
+                    <TableRow>
+                      <TableCell className="align-top">
+                        <Code>POST /api/tokimeki/host/invite</Code>
+                      </TableCell>
+                      <TableCell className="align-top">Host JWT</TableCell>
+                      <TableCell className="align-top">
+                        Create a viewer/listener invite for a host session; returns{" "}
+                        <Code>webUrl</Code>, <Code>attachPageUrl</Code> and <Code>expiresAt</Code>.
+                      </TableCell>
                     </TableRow>
                   </TableBody>
                 </Table>
