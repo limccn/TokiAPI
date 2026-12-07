@@ -3,7 +3,11 @@
 // Env order: relay -> token -> namespace -> session -> session token -> advanced.
 import type { ShellKind } from "./attach-command";
 
-/** Data-driven ACP catalog; add entries here to grow the hub without UI changes. */
+/**
+ * Data-driven ACP catalog; add entries here to grow the hub without UI changes.
+ * Kept in sync with `tokimeki/packages/cli/src/acp/catalog.ts`
+ * (14 applications plus `custom`).
+ */
 export const ACP_COMMANDS = [
   { id: "claude", label: "Claude Code", suffix: "tokimeki claude" },
   { id: "pi", label: "pi", suffix: "tokimeki pi" },
@@ -14,6 +18,11 @@ export const ACP_COMMANDS = [
   { id: "opencode", label: "OpenCode", suffix: "tokimeki run -- opencode" },
   { id: "goose", label: "Goose", suffix: "tokimeki run -- goose" },
   { id: "amp", label: "Amp", suffix: "tokimeki run -- amp" },
+  { id: "kimi", label: "Kimi Code", suffix: "tokimeki run -- kimi" },
+  { id: "qoder", label: "Qoder CLI", suffix: "tokimeki run -- qoder" },
+  { id: "codebuddy", label: "CodeBuddy Code", suffix: "tokimeki run -- codebuddy" },
+  { id: "zcode", label: "ZCode", suffix: "tokimeki run -- zcode" },
+  { id: "omp", label: "Oh My Pi", suffix: "tokimeki run -- omp" },
   { id: "custom", label: "Custom TUI command", suffix: "" },
 ] as const;
 

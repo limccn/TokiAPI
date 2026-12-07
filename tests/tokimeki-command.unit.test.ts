@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { buildAttachCommand, isSafeCommandValue } from "../app/modules/tokimeki/lib/attach-command";
 import {
+  ACP_COMMANDS,
   buildCredentialLine,
   buildHostCommand,
   buildHostConfigEnvelope,
@@ -132,6 +133,55 @@ describe("buildHostCommand", () => {
     expect(() =>
       buildHostCommand({ ...BASE, shell: "bash", agent: "custom" }),
     ).toThrow();
+  });
+});
+
+describe("ACP catalog", () => {
+  // Keep in sync with tokimeki/packages/cli/src/acp/catalog.ts (same ids, same order).
+  const EXPECTED_ACP_IDS = [
+    "claude",
+    "pi",
+    "codex",
+    "gemini",
+    "cursor",
+    "aider",
+    "opencode",
+    "goose",
+    "amp",
+    "kimi",
+    "qoder",
+    "codebuddy",
+    "zcode",
+    "omp",
+    "custom",
+  ] as const;
+
+  it("lists 14 applications plus custom in tokimeki order", () => {
+    expect(ACP_COMMANDS.map((entry) => entry.id)).toEqual([...EXPECTED_ACP_IDS]);
+    expect(ACP_COMMANDS.filter((entry) => entry.id !== "custom")).toHaveLength(14);
+  });
+
+  it("generates tokimeki run suffixes for the five new applications", () => {
+    const newAgents = [
+      { id: "kimi", label: "Kimi Code", command: "kimi" },
+      { id: "qoder", label: "Qoder CLI", command: "qoder" },
+      { id: "codebuddy", label: "CodeBuddy Code", command: "codebuddy" },
+      { id: "zcode", label: "ZCode", command: "zcode" },
+      { id: "omp", label: "Oh My Pi", command: "omp" },
+    ] as const;
+
+    for (const { id, label, command } of newAgents) {
+      const suffix = `tokimeki run -- ${command}`;
+      expect(ACP_COMMANDS.find((entry) => entry.id === id)).toEqual({ id, label, suffix });
+
+      const env = buildHostCommand({ ...BASE, shell: "bash", agent: id });
+      expect(env.endsWith(`\n${suffix}`)).toBe(true);
+      expect(env).toContain("export TOKIMEKI_SESSION_TOKEN='1234567'");
+
+      const config = buildHostCommand({ ...BASE, shell: "bash", agent: id, mode: "config" });
+      expect(config.startsWith("export TOKIMEKI_CONFIG='")).toBe(true);
+      expect(config.endsWith(`\n${suffix}`)).toBe(true);
+    }
   });
 });
 
