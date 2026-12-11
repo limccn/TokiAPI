@@ -9,6 +9,7 @@ import { MiniSegment } from "@/components/ui/mini-segment";
 import { EmptyState, ErrorState, PageLoading } from "@/components/ui/states";
 import { ConsoleTabs } from "@/modules/tokimeki/components/console-tabs";
 import { ListPager } from "@/modules/tokimeki/components/list-pager";
+import { MekiFooter } from "@/modules/tokimeki/components/meki-footer";
 import { NewSessionDialog } from "@/modules/tokimeki/components/new-session-dialog";
 import { RevokeInviteDialog } from "@/modules/tokimeki/components/revoke-invite-dialog";
 import { SessionCard } from "@/modules/tokimeki/components/session-card";
@@ -160,6 +161,8 @@ export default function MekiSessionsPage() {
           </p>
         </>
       ) : null}
+
+      <MekiFooter />
 
       <NewSessionDialog
         open={newSessionOpen}

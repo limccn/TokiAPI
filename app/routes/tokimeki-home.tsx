@@ -69,12 +69,14 @@ import {
 } from "@/modules/tokimeki/lib/session-token";
 import { ApiError } from "@/lib/api";
 import { copyToClipboard } from "@/lib/clipboard";
+import { TOKIMEKI_GITHUB_URL } from "@/lib/site-links";
 import { cn } from "@/lib/utils";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Chip, CommandBlock } from "@/components/ui/command-block";
+import { GithubMark } from "@/components/ui/github-mark";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MiniSegment } from "@/components/ui/mini-segment";
@@ -835,26 +837,34 @@ export default function TokimekiHomePage() {
                 <p className="text-sm text-muted-foreground">{hubDescription}</p>
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <a
+                  className={buttonVariants({ variant: "outline", size: "icon" })}
+                  href={TOKIMEKI_GITHUB_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="tokimeki on GitHub (opens in a new tab)"
+                  title="tokimeki on GitHub"
+                >
+                  <GithubMark />
+                </a>
                 {signedIn ? (
                   <Link
-                    className={cn(buttonVariants(), "px-2.5 sm:px-4")}
+                    className={buttonVariants({ size: "icon" })}
                     to="/meki"
                     aria-label="Dashboard"
                     title="Dashboard"
                   >
                     <LayoutDashboard aria-hidden="true" />
-                    <span className="hidden sm:inline">Dashboard</span>
                   </Link>
                 ) : (
                   <Link
-                    className={cn(buttonVariants(), "px-2.5 sm:px-4")}
+                    className={buttonVariants({ size: "icon" })}
                     to="/login"
                     state={{ from: "/tokimeki" }}
                     aria-label="Sign in"
                     title="Sign in"
                   >
                     <LogIn aria-hidden="true" />
-                    <span className="hidden sm:inline">Sign in</span>
                   </Link>
                 )}
               </div>

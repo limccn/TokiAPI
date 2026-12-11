@@ -10,6 +10,7 @@ import { EmptyState, ErrorState, PageLoading } from "@/components/ui/states";
 import { ConsoleTabs } from "@/modules/tokimeki/components/console-tabs";
 import { CreateTokenDialog } from "@/modules/tokimeki/components/create-token-dialog";
 import { ListPager } from "@/modules/tokimeki/components/list-pager";
+import { MekiFooter } from "@/modules/tokimeki/components/meki-footer";
 import { PlaintextDialog } from "@/modules/tokimeki/components/plaintext-dialog";
 import { TokenCard } from "@/modules/tokimeki/components/token-card";
 import { TokenSetupGuide } from "@/modules/tokimeki/components/token-setup-guide";
@@ -150,6 +151,8 @@ export default function MekiTokensPage() {
       ) : null}
 
       <TokenSetupGuide namespace={namespace} relayUrl={relayUrl} />
+
+      <MekiFooter />
 
       <CreateTokenDialog
         open={createOpen}

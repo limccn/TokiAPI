@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, PageLoading } from "@/components/ui/states";
 import { ConsoleTabs } from "@/modules/tokimeki/components/console-tabs";
 import { CreateTokenDialog } from "@/modules/tokimeki/components/create-token-dialog";
+import { MekiFooter } from "@/modules/tokimeki/components/meki-footer";
 import { NamespaceStats } from "@/modules/tokimeki/components/namespace-stats";
 import { NewSessionDialog } from "@/modules/tokimeki/components/new-session-dialog";
 import { PlaintextDialog } from "@/modules/tokimeki/components/plaintext-dialog";
@@ -188,6 +189,8 @@ export default function MekiOverviewPage() {
           </section>
         </>
       )}
+
+      <MekiFooter />
 
       <NewSessionDialog
         open={newSessionOpen}

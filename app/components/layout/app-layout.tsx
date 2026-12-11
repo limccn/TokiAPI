@@ -20,9 +20,11 @@ import { useProfile } from "@/modules/profile/hooks/use-profile";
 import { authClient } from "@/lib/auth-client";
 import { needsPhoneBinding } from "@/lib/phone-gate";
 import { queryClient } from "@/lib/query-client";
+import { GITHUB_URL } from "@/lib/site-links";
 import { cn } from "@/lib/utils";
 import { PageLoading } from "@/components/ui/states";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { GithubMark } from "@/components/ui/github-mark";
 import { WelcomeDialog } from "@/components/onboarding/welcome-dialog";
 import { UserButton } from "./user-button";
 
@@ -121,6 +123,20 @@ export function AppLayout() {
         <aside className="sticky top-0 flex h-screen w-16 shrink-0 flex-col border-r lg:w-60">
           <div className="flex h-14 items-center justify-center border-b px-0 lg:justify-start lg:px-5">
             <LinkBrand compact />
+            {/* GitHub 入口只在 lg+ 全宽侧栏显示；<lg 的 64px 图标栏放不下，也不占位。 */}
+            <a
+              className={cn(
+                buttonVariants({ variant: "ghost", size: "icon" }),
+                "ml-auto hidden lg:inline-flex",
+              )}
+              href={GITHUB_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="TokiAPI on GitHub (opens in a new tab)"
+              title="TokiAPI on GitHub"
+            >
+              <GithubMark />
+            </a>
           </div>
           <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="Main navigation">
             {visibleItems.map((item) => (
