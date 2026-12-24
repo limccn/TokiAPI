@@ -115,6 +115,8 @@ import type { SseFrameTransform } from "../../providers/sse-pipe";
 // 跳过（多候选保留 failover），单候选/全部 openai → 400 fail-closed（不静默丢上下文）。
 const THREAD_REQUIRES_ANTHROPIC =
   "message threads (thread field) require an Anthropic-protocol upstream; this route forwards to an OpenAI-compatible upstream and cannot reconstruct server-side thread state. Disable message threads in the client or configure an Anthropic-dialect provider.";
+const RESUMPTION_REQUIRES_ANTHROPIC =
+  "resumable messages (resumption field) require an Anthropic-protocol upstream; this route forwards to an OpenAI-compatible upstream and cannot resume server-side generation. Disable the resumption beta or configure an Anthropic-dialect provider.";
 
 const PATH_BY_KIND: Record<EndpointKind, string> = {
   chat: "/chat/completions",
@@ -192,7 +194,7 @@ export interface ProxyEndpointOptions<B = Record<string, unknown>> {
   > & { protocol: import("../../lib/protocol-detect").Protocol };
 }
 
-interface ResolvedProvider {
+export interface ResolvedProvider {
   providerId: number;
   type: string;
   baseUrl: string;
@@ -252,7 +254,7 @@ function parseEnabledEndpoints<T extends ProviderEndpointRow & { id: number }>(
  * 两趟均按 id 升序保证确定性。多候选构成负载均衡池（哈希分配 + 故障转移）；
  * 单候选 = 现状单赢家行为（零回归）。
  */
-async function resolveCandidates(
+export async function resolveCandidates(
   db: Db,
   model: string,
   logger: Logger,
@@ -690,8 +692,9 @@ export function proxyRouteWithOptions(
         verbatimRaw?: string;
         verbatimHeaders?: Record<string, string>;
       } | null = null;
-      // 分支 3：是否有候选因 thread 只能走 anthropic 方言而被跳过（全部跳过 → 400）。
+      // 分支 3 / A-P0-3：是否有候选因 thread 或 resumption 只能走 anthropic 方言而被跳过（全部跳过 → 400）。
       let threadRejected = false;
+      let resumptionRejected = false;
       for (let i = 0; i < attempts.length; i++) {
         // i < attempts.length，索引必在界内（越界为不可达防御）
         const cand = atOrThrow(attempts, i, "attempts");
@@ -735,6 +738,18 @@ export function proxyRouteWithOptions(
             continue;
           }
           return c.json({ error: { message: THREAD_REQUIRES_ANTHROPIC } }, 400);
+        }
+        // A-P0-3：Resumable Messages 令牌只能由 anthropic 方言上游承载，openai 方言显式 400 fail-closed
+        if (rawBody["resumption"] !== undefined && endpoint.dialect === "openai") {
+          if (multiCandidate) {
+            resumptionRejected = true;
+            logger.warn("resumption_requires_anthropic_upstream", {
+              providerId: cand.providerId,
+              model: billingModel,
+            });
+            continue;
+          }
+          return c.json({ error: { message: RESUMPTION_REQUIRES_ANTHROPIC } }, 400);
         }
 
         // 适配器按**端点方言**选（design §3 行 1；dialect 二值与现 ProviderType 同构）
@@ -1004,9 +1019,12 @@ export function proxyRouteWithOptions(
         break;
       }
 
-      // 分支 3：全部候选都因 thread 需要 anthropic 方言而被跳过 → 400 fail-closed。
+      // 分支 3 / A-P0-3：全部候选都因 thread 或 resumption 需要 anthropic 方言而被跳过 → 400 fail-closed。
       if (threadRejected) {
         return c.json({ error: { message: THREAD_REQUIRES_ANTHROPIC } }, 400);
+      }
+      if (resumptionRejected) {
+        return c.json({ error: { message: RESUMPTION_REQUIRES_ANTHROPIC } }, 400);
       }
 
       // 全部尝试失败（网络/超时/5xx/429 转移后仍失败）：返回最后一次尝试的真实错误（错误消息伪装）

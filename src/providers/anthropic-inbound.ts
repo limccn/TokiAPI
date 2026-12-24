@@ -89,13 +89,29 @@ export function buildInternalFromAnthropic(
   if (stop.length > 0) {
     internal["stop"] = stop;
   }
-  const tools = buildTools(body["tools"]);
+  const rawTools = body["tools"];
+  const rawToolCount = Array.isArray(rawTools) ? rawTools.length : 0;
+  const tools = buildTools(rawTools, logger);
   if (tools.length > 0) {
     internal["tools"] = tools;
   }
-  const toolChoice = buildToolChoice(body["tool_choice"], tools.length, logger);
+  const toolNames = new Set(
+    tools
+      .map((t) => {
+        const fn = t["function"];
+        return fn && typeof fn === "object" ? String((fn as JsonObject)["name"] ?? "") : "";
+      })
+      .filter((n) => n.length > 0),
+  );
+  const toolChoice = buildToolChoice(body["tool_choice"], toolNames, rawToolCount, logger);
   if (toolChoice !== null) {
     internal["tool_choice"] = toolChoice;
+  }
+  // A-P1-3：output_config.effort → 内部 reasoning_effort（供 openai 方言上游消费；
+  // anthropic 方言上游由 R1 extras.output_config 优先透传且跳过 R2 映射，零重复写）
+  const reasoningEffort = extractOutputConfigEffort(body["output_config"], logger);
+  if (reasoningEffort !== null) {
+    internal["reasoning_effort"] = reasoningEffort;
   }
   if (body["stream"] === true) {
     internal["stream"] = true;
@@ -124,12 +140,14 @@ export function extractAnthropicExtras(body: JsonObject): {
   output_config?: unknown;
   thread?: unknown;
   safeguards?: unknown;
+  resumption?: unknown;
 } {
   const extras: {
     thinking?: unknown;
     output_config?: unknown;
     thread?: unknown;
     safeguards?: unknown;
+    resumption?: unknown;
   } = {};
   if (body["thinking"] !== undefined) {
     extras["thinking"] = body["thinking"];
@@ -143,7 +161,35 @@ export function extractAnthropicExtras(body: JsonObject): {
   if (body["safeguards"] !== undefined) {
     extras["safeguards"] = body["safeguards"];
   }
+  if (body["resumption"] !== undefined) {
+    extras["resumption"] = body["resumption"];
+  }
   return extras;
+}
+
+/**
+ * A-P1-3：Anthropic `output_config.effort` → 内部 `reasoning_effort`（供 openai 方言上游消费）。
+ * low / medium / high 1:1；max / xhigh → high；未知非空字符串告警跳过（不透传未知档位）。
+ */
+function extractOutputConfigEffort(
+  outputConfig: unknown,
+  logger: Logger,
+): string | null {
+  if (!outputConfig || typeof outputConfig !== "object" || Array.isArray(outputConfig)) {
+    return null;
+  }
+  const effort = (outputConfig as JsonObject)["effort"];
+  if (typeof effort !== "string" || effort.length === 0) {
+    return null;
+  }
+  if (effort === "low" || effort === "medium" || effort === "high") {
+    return effort;
+  }
+  if (effort === "max" || effort === "xhigh") {
+    return "high";
+  }
+  logger.warn("anthropic_effort_unknown", { effort });
+  return null;
 }
 
 /** system 字段 → 纯文本列表（string 或 text block 数组；非 text block 丢弃）。 */
@@ -199,11 +245,17 @@ function pushUserMessage(
         parts.push(image);
       }
     } else if (type === "tool_result") {
-      // tool_result → OpenAI tool 消息（tool_use_id 即 tool_call_id；is_error 无对应字段）
+      // tool_result → OpenAI tool 消息（tool_use_id 即 tool_call_id；is_error 无对应字段）。
+      // A-P1-4（Async Tools）：status === "running" 时在内容前缀标注，避免 openai 方言模型误判已完成。
+      const rawContent = toolResultContent(b["content"]);
+      const contentStr =
+        b["status"] === "running"
+          ? `[tool still running] ${typeof rawContent === "string" ? rawContent : JSON.stringify(rawContent)}`
+          : rawContent;
       messages.push({
         role: "tool",
         tool_call_id: typeof b["tool_use_id"] === "string" ? b["tool_use_id"] : "",
-        content: toolResultContent(b["content"]),
+        content: contentStr,
       });
     }
     // 其他 block 类型（document 等）：丢弃
@@ -317,8 +369,12 @@ function pushAssistantMessage(
   messages.push(out);
 }
 
-/** Anthropic tools（扁平）→ OpenAI tools（function 嵌套；parameters ← input_schema）。 */
-function buildTools(toolsRaw: unknown): JsonObject[] {
+/**
+ * Anthropic tools（扁平）→ OpenAI tools（function 嵌套；parameters ← input_schema）。
+ * A-P0-2：带 `type` 且非 `"custom"` 的服务端/内置工具（如 web_search_20250305、bash_20250124、
+ * text_editor_*、code_execution_*、wait_20261101）在 convert 路径丢弃 + 告警，不再伪装成空 schema function。
+ */
+function buildTools(toolsRaw: unknown, logger: Logger): JsonObject[] {
   if (!Array.isArray(toolsRaw)) {
     return [];
   }
@@ -328,6 +384,11 @@ function buildTools(toolsRaw: unknown): JsonObject[] {
       continue;
     }
     const tool = raw as JsonObject;
+    const toolType = tool["type"];
+    if (toolType !== undefined && toolType !== "custom") {
+      logDropped(logger, `tool_${String(toolType)}`);
+      continue;
+    }
     if (typeof tool["name"] !== "string") {
       continue;
     }
@@ -346,14 +407,15 @@ function buildTools(toolsRaw: unknown): JsonObject[] {
 }
 
 /**
- * tool_choice 逆向映射 + D8 守卫：
+ * tool_choice 逆向映射 + D8 守卫 + A-P0-2 过滤降级：
  *   {type:"auto"} → "auto"；{type:"any"} → "required"（无工具时降级 "none" 防上游 400）；
- *   {type:"tool",name} → {type:"function",function:{name}}（无工具时 400）；
+ *   {type:"tool",name} → {type:"function",function:{name}}（原请求无工具时 400；工具被过滤或不在剩余列表时降级 "auto" + warn）；
  *   {type:"none"} → "none"；其他形态降级 "auto"。未提供 → null（不输出）。
  */
 function buildToolChoice(
   toolChoice: unknown,
-  toolCount: number,
+  toolNames: Set<string>,
+  rawToolCount: number,
   logger: Logger,
 ): unknown {
   if (!toolChoice || typeof toolChoice !== "object") {
@@ -368,7 +430,7 @@ function buildToolChoice(
     return "none";
   }
   if (type === "any") {
-    if (toolCount === 0) {
+    if (toolNames.size === 0) {
       // D8 守卫：OpenAI 上游 required + 无工具会 400 → 降级 none
       logger.warn("anthropic_tool_choice_downgraded", { from: "any", to: "none" });
       return "none";
@@ -380,10 +442,15 @@ function buildToolChoice(
     if (typeof name !== "string") {
       throw new AdapterError("tool_choice {type:'tool'} requires a 'name'");
     }
-    if (toolCount === 0) {
+    if (rawToolCount === 0) {
       throw new AdapterError(
         "tool_choice {type:'tool'} requires tools to be provided in the request",
       );
+    }
+    if (!toolNames.has(name)) {
+      // A-P0-2：指定工具因服务端工具过滤被丢弃或不在剩余列表 → 降级 auto（避免上游 400）
+      logger.warn("anthropic_tool_choice_downgraded", { from: `tool:${name}`, to: "auto" });
+      return "auto";
     }
     return { type: "function", function: { name } };
   }
@@ -553,6 +620,13 @@ export function transformResponseToAnthropic(data: unknown): unknown {
   };
   if (passthrough?.["safeguard_results"] !== undefined) {
     result["safeguard_results"] = passthrough["safeguard_results"];
+  }
+  // A-P0-3（Resumable Messages）：convert 非流式回写 stop_details / incomplete_content
+  if (passthrough?.["stop_details"] !== undefined) {
+    result["stop_details"] = passthrough["stop_details"];
+  }
+  if (passthrough?.["incomplete_content"] !== undefined) {
+    result["incomplete_content"] = passthrough["incomplete_content"];
   }
   const usage = response["usage"];
   if (usage && typeof usage === "object") {

@@ -125,6 +125,10 @@ function buildRequest(
     if (req.anthropicExtras.safeguards !== undefined) {
       anthropicBody["safeguards"] = req.anthropicExtras.safeguards;
     }
+    // A-P0-3（Resumable Messages）：resumption 字段逐字写回 anthropic 上游
+    if (req.anthropicExtras.resumption !== undefined) {
+      anthropicBody["resumption"] = req.anthropicExtras.resumption;
+    }
   }
 
   // R2：reasoning_effort → Anthropic effort 映射（Codex/OpenAI 协议侧思考深度；
@@ -141,11 +145,16 @@ function buildRequest(
   if (typeof effort === "string" && effort.length > 0 && mode !== "off") {
     if (mode === null || mode === undefined) {
       // H3：未配置 → 不映射（零变更契约，静默跳过）
-    } else if (req.anthropicExtras?.thinking !== undefined) {
-      // 显式 thinking 已含自身语义（客户端知道正确形态），effort 映射跳过
-      moduleLogger.warn("reasoning_effort_overridden_by_explicit_thinking", {
-        model: upstreamModel,
-      });
+    } else if (
+      req.anthropicExtras?.thinking !== undefined ||
+      req.anthropicExtras?.output_config !== undefined
+    ) {
+      // 显式 thinking 或 output_config 已由 R1 逐字透传（避免 A-P1-3 逆向映射重复覆盖 output_config）
+      if (req.anthropicExtras?.thinking !== undefined) {
+        moduleLogger.warn("reasoning_effort_overridden_by_explicit_thinking", {
+          model: upstreamModel,
+        });
+      }
     } else if (mode === "budget") {
       // budget 线只服务 R1 逐字透传的老上游场景，不做档位→预算换算（官方无数值）
       moduleLogger.warn("reasoning_effort_ignored_budget_mode", {
@@ -484,19 +493,33 @@ function convertToolChoice(toolChoice: unknown, toolCount: number): JsonObject |
 
 // ============ 非流式响应转换（Anthropic message → OpenAI chat.completion） ============
 
-/** stop_reason 映射（OpenAI finish_reason）。 */
+/** stop_reason 映射（OpenAI finish_reason；A-P1-1 / D3 锁定：pause_turn → stop + warn）。 */
 function mapFinishReason(stopReason: unknown): string | null {
   switch (stopReason) {
     case "end_turn":
     case "stop_sequence":
       return "stop";
     case "max_tokens":
+    case "model_context_window_exceeded":
       return "length";
     case "tool_use":
       return "tool_calls";
     case "refusal":
       return "refusal";
+    case "pause_turn":
+      moduleLogger.warn("anthropic_stop_reason_mapped", {
+        from: "pause_turn",
+        to: "stop",
+      });
+      return "stop";
     default:
+      if (typeof stopReason === "string" && stopReason.length > 0) {
+        moduleLogger.warn("anthropic_stop_reason_mapped", {
+          from: stopReason,
+          to: "stop",
+        });
+        return "stop";
+      }
       return null;
   }
 }
@@ -567,6 +590,13 @@ function transformResponse(body: unknown): unknown {
   }
   if (message["safeguard_results"] !== undefined) {
     passthrough["safeguard_results"] = message["safeguard_results"];
+  }
+  // A-P0-3（Resumable Messages）：保留 stop_details / incomplete_content 供非流式回写
+  if (message["stop_details"] !== undefined) {
+    passthrough["stop_details"] = message["stop_details"];
+  }
+  if (message["incomplete_content"] !== undefined) {
+    passthrough["incomplete_content"] = message["incomplete_content"];
   }
   if (Object.keys(passthrough).length > 0) {
     result["_gateway_anthropic_passthrough"] = passthrough;
