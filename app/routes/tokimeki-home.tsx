@@ -12,7 +12,7 @@
 // createToken/createInvite, POST /api/tokimeki/attach/cli redemption, relay-url guard
 // and the disabled-tenant card. Deliberate simplifications: env-style commands only
 // (no Env/Config segment) and no windowTui input.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -43,6 +43,7 @@ import {
   parseAttachInput,
   resolveHostSessionName,
 } from "@/modules/tokimeki/lib/hub-input";
+import { TTL_OPTIONS, type TtlPreset } from "@/modules/tokimeki/lib/ttl-options";
 import { normalizeSessionSlug } from "@/modules/tokimeki/lib/session-input";
 import {
   ACP_COMMANDS,
@@ -86,17 +87,18 @@ import { Switch } from "@/components/ui/switch";
 
 type Step = 1 | 2 | 3;
 type Action = "host" | "attach";
-type TtlPreset = "1" | "8" | "24" | "168";
-
-const TTL_OPTIONS: ReadonlyArray<{ id: TtlPreset; label: string }> = [
-  { id: "1", label: "1h" },
-  { id: "8", label: "8h" },
-  { id: "24", label: "24h" },
-  { id: "168", label: "7d" },
-];
 
 const INSTALL_COMMAND = "npm install -g @limccn/tokimeki@latest";
 const SKIP_COOKIE = "tokimeki_skip_install";
+
+function triggerBlobDownload(content: string, mimeType: string, filename: string): void {
+  const url = URL.createObjectURL(new Blob([content], { type: mimeType }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 function agentLabel(agent: AgentKind): string {
   return ACP_COMMANDS.find((entry) => entry.id === agent)?.label ?? agent;
@@ -372,6 +374,16 @@ export default function TokimekiHomePage() {
     setNameValue(slug.length === 0 ? "" : `${namespaceValue}.${slug}`);
   };
 
+  const shareCopiedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (shareCopiedTimerRef.current !== null) {
+        window.clearTimeout(shareCopiedTimerRef.current);
+      }
+    };
+  }, []);
+
   useEffect(() => {
     const detected = detectPlatform();
     const detectedShell = defaultShell(detected);
@@ -636,8 +648,14 @@ export default function TokimekiHomePage() {
       }),
     );
     if (!ok) return;
+    if (shareCopiedTimerRef.current !== null) {
+      window.clearTimeout(shareCopiedTimerRef.current);
+    }
     setShareCopied(true);
-    window.setTimeout(() => setShareCopied(false), 1500);
+    shareCopiedTimerRef.current = window.setTimeout(() => {
+      shareCopiedTimerRef.current = null;
+      setShareCopied(false);
+    }, 1500);
   };
 
   const handleDone = () => {
@@ -651,8 +669,7 @@ export default function TokimekiHomePage() {
 
   // JSON config (TOKIMEKI_CONFIG version 1 envelope) built from the same inputs as the
   // rendered env command — incl. passcode / windowSize when set — as a file download.
-  const downloadJsonConfig = (event: React.MouseEvent<HTMLAnchorElement>) => {
-    event.preventDefault();
+  const downloadJsonConfig = () => {
     if (hostResult === null) return;
     setConfigDownloadError(null);
     try {
@@ -665,12 +682,7 @@ export default function TokimekiHomePage() {
         ...hostResult.options,
       });
       const pretty = JSON.stringify(JSON.parse(envelope), null, 2);
-      const url = URL.createObjectURL(new Blob([pretty], { type: "application/json" }));
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = "tokimeki-config.json";
-      anchor.click();
-      URL.revokeObjectURL(url);
+      triggerBlobDownload(pretty, "application/json", "tokimeki-config.json");
     } catch (error) {
       setConfigDownloadError(
         error instanceof Error ? error.message : "Could not build the JSON config",
@@ -681,8 +693,7 @@ export default function TokimekiHomePage() {
   // 0.1.12 credential line: one tab-separated line for ~/.tokimeki/credentials.
   // It contains the Host JWT, so keep the config-file mode and this artifact as
   // explicit user actions (copy/download), never background uploads.
-  const downloadCredentialLine = (event: React.MouseEvent<HTMLAnchorElement>) => {
-    event.preventDefault();
+  const downloadCredentialLine = () => {
     if (hostResult === null) return;
     setConfigDownloadError(null);
     try {
@@ -691,12 +702,7 @@ export default function TokimekiHomePage() {
         token: hostResult.token,
         namespace: hostResult.namespace,
       });
-      const url = URL.createObjectURL(new Blob([`${line}\n`], { type: "text/plain" }));
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `${hostResult.namespace}.credential`;
-      anchor.click();
-      URL.revokeObjectURL(url);
+      triggerBlobDownload(`${line}\n`, "text/plain", `${hostResult.namespace}.credential`);
     } catch (error) {
       setConfigDownloadError(
         error instanceof Error ? error.message : "Could not build the credential line",
@@ -1262,13 +1268,13 @@ export default function TokimekiHomePage() {
                   <CommandBlock value={hostCommand} />
                   <p className="text-xs text-muted-foreground">
                     Prefer JSON?{" "}
-                    <a
-                      className="inline-block py-1 text-xs text-muted-foreground underline underline-offset-2"
-                      href="#"
+                    <button
+                      type="button"
+                      className="inline-block cursor-pointer py-1 text-xs text-muted-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       onClick={downloadJsonConfig}
                     >
                       Download
-                    </a>{" "}
+                    </button>{" "}
                     the config
                   </p>
                   {configDownloadError === null ? null : (
@@ -1292,13 +1298,13 @@ export default function TokimekiHomePage() {
                   </p>
                   <CommandBlock value={credentialLine} />
                   <p className="text-xs text-muted-foreground">
-                    <a
-                      className="inline-block py-1 text-xs text-muted-foreground underline underline-offset-2"
-                      href="#"
+                    <button
+                      type="button"
+                      className="inline-block cursor-pointer py-1 text-xs text-muted-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       onClick={downloadCredentialLine}
                     >
                       Download
-                    </a>{" "}
+                    </button>{" "}
                     the credential line
                   </p>
                 </>
