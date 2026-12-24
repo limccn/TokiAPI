@@ -267,6 +267,27 @@ describe("createAnthropicUsageDetector", () => {
       }),
     ).toEqual({ promptTokens: 200, completionTokens: 500 });
   });
+  it("A-P1-2：message_delta 携带累计 input_tokens / 缓存计数时覆盖 message_start 快照", () => {
+    const detector = createAnthropicUsageDetector();
+    detector.feed({
+      event: "message_start",
+      data: { type: "message_start", message: { usage: { input_tokens: 200 } } },
+    });
+    expect(
+      detector.feed({
+        event: "message_delta",
+        data: {
+          type: "message_delta",
+          usage: {
+            input_tokens: 260,
+            cache_read_input_tokens: 100,
+            cache_creation_input_tokens: 40,
+            output_tokens: 85,
+          },
+        },
+      }),
+    ).toEqual({ promptTokens: 400, completionTokens: 85, cachedTokens: 100 });
+  });
   it("cache_creation（P1 统一口径）：三段不相交计数之和为 promptTokens，仅 cache_read 按缓存价", () => {
     const detector = createAnthropicUsageDetector();
     detector.feed({

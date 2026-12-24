@@ -1648,3 +1648,232 @@ describe("端到端：custom 声明面（回退趟转换兜底 + 直通门方言
     expect(text).not.toContain('"object":"chat.completion.chunk"');
   });
 });
+
+describe("12-24 Anthropic / Claude Code 协议适配（A-P0-2/3、A-P1-1/3/4/5）", () => {
+  it("A-P0-2：convert 路径过滤服务端工具（web_search_20250305 / wait_20261101）+ tool_choice 按剩余工具降级", () => {
+    const warnings: Array<{ event: string; fields?: Record<string, unknown> }> = [];
+    const logger = {
+      debug: () => {},
+      info: () => {},
+      warn: (event: string, fields?: Record<string, unknown>) => {
+        warnings.push({ event, fields });
+      },
+      error: () => {},
+    };
+    const internal = buildInternalFromAnthropic(
+      {
+        model: MODEL,
+        max_tokens: 256,
+        messages: [{ role: "user", content: "search web" }],
+        tools: [
+          { type: "web_search_20250305", name: "web_search", max_uses: 5 },
+          { type: "wait_20261101", name: "wait", max_wait_seconds: 600 },
+          {
+            type: "custom",
+            name: "read_file",
+            description: "read local file",
+            input_schema: { type: "object", properties: { path: { type: "string" } } },
+          },
+          {
+            name: "list_dir",
+            input_schema: { type: "object", properties: {} },
+          },
+        ],
+        tool_choice: { type: "tool", name: "web_search" },
+      },
+      logger,
+    );
+    const tools = internal["tools"] as Array<{ function: { name: string } }>;
+    expect(tools.map((t) => t.function.name)).toEqual(["read_file", "list_dir"]);
+    expect(internal["tool_choice"]).toBe("auto");
+    expect(
+      warnings.some(
+        (w) => w.event === "anthropic_field_dropped" && w.fields?.["field"] === "tool_web_search_20250305",
+      ),
+    ).toBe(true);
+    expect(
+      warnings.some(
+        (w) => w.event === "anthropic_field_dropped" && w.fields?.["field"] === "tool_wait_20261101",
+      ),
+    ).toBe(true);
+    expect(
+      warnings.some(
+        (w) => w.event === "anthropic_tool_choice_downgraded" && w.fields?.["from"] === "tool:web_search",
+      ),
+    ).toBe(true);
+  });
+
+  it("A-P0-3：extractAnthropicExtras 提取 resumption；transformResponseToAnthropic 回写 stop_details / incomplete_content", () => {
+    const extras = extractAnthropicExtras({
+      resumption: { token: "res_tok_123" },
+      output_config: { effort: "high" },
+    });
+    expect(extras["resumption"]).toEqual({ token: "res_tok_123" });
+
+    const out = transformResponseToAnthropic({
+      id: "chatcmpl-1",
+      model: ANTHROPIC_MODEL,
+      choices: [{ index: 0, message: { role: "assistant", content: "partial" }, finish_reason: "length" }],
+      _gateway_anthropic_passthrough: {
+        id: "msg_real_1",
+        stop_details: { resumption: { type: "available", token: "res_tok_next" } },
+        incomplete_content: [{ type: "text", text: "..." }],
+      },
+    }) as Record<string, unknown>;
+    expect(out["id"]).toBe("msg_real_1");
+    expect(out["stop_details"]).toEqual({ resumption: { type: "available", token: "res_tok_next" } });
+    expect(out["incomplete_content"]).toEqual([{ type: "text", text: "..." }]);
+  });
+
+  it("A-P0-3 端到端：openai 方言上游 + resumption → 400 Anthropic 形态 fail-closed", async () => {
+    const userId = await setupUser("anth-resumption-400@test.dev", 10);
+    const { plaintext } = await setupKey(userId);
+    const openaiModel = "openai-no-resumption";
+    await setupProviderWithModel(openaiModel);
+    await setupPrice(openaiModel, INPUT_PRICE, INPUT_PRICE, INPUT_PRICE / 4, OUTPUT_PRICE, OUTPUT_PRICE);
+
+    const res = await postAnthropic(
+      "/anthropic/v1/messages",
+      plaintext,
+      JSON.stringify({
+        model: openaiModel,
+        max_tokens: 100,
+        messages: [{ role: "user", content: "continue" }],
+        resumption: { token: "res_tok_1" },
+      }),
+    );
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as { type: string; error: { type: string; message: string } };
+    expect(json.type).toBe("error");
+    expect(json.error.type).toBe("invalid_request_error");
+    expect(json.error.message).toContain("resumable messages");
+  });
+
+  it("A-P1-3：output_config.effort → 内部 reasoning_effort（low/medium/high 1:1，max/xhigh→high，未知 warn 跳过）", () => {
+    const warnings: string[] = [];
+    const logger = {
+      debug: () => {},
+      info: () => {},
+      warn: (event: string) => {
+        warnings.push(event);
+      },
+      error: () => {},
+    };
+    expect(
+      buildInternalFromAnthropic(
+        { model: MODEL, max_tokens: 100, messages: [{ role: "user", content: "hi" }], output_config: { effort: "medium" } },
+        logger,
+      )["reasoning_effort"],
+    ).toBe("medium");
+    expect(
+      buildInternalFromAnthropic(
+        { model: MODEL, max_tokens: 100, messages: [{ role: "user", content: "hi" }], output_config: { effort: "max" } },
+        logger,
+      )["reasoning_effort"],
+    ).toBe("high");
+    expect(
+      buildInternalFromAnthropic(
+        { model: MODEL, max_tokens: 100, messages: [{ role: "user", content: "hi" }], output_config: { effort: "xhigh" } },
+        logger,
+      )["reasoning_effort"],
+    ).toBe("high");
+    expect(
+      buildInternalFromAnthropic(
+        { model: MODEL, max_tokens: 100, messages: [{ role: "user", content: "hi" }], output_config: { effort: "ultra_unknown" } },
+        logger,
+      )["reasoning_effort"],
+    ).toBeUndefined();
+    expect(warnings).toContain("anthropic_effort_unknown");
+  });
+
+  it("A-P1-4：Async Tools tool_result.status='running' → convert 路径内容前缀 [tool still running]", () => {
+    const internal = buildInternalFromAnthropic({
+      model: MODEL,
+      max_tokens: 100,
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "tool_result", tool_use_id: "toolu_1", status: "running", content: "job_42 started" },
+            { type: "tool_result", tool_use_id: "toolu_2", content: "done" },
+          ],
+        },
+      ],
+    });
+    const messages = internal["messages"] as Array<Record<string, unknown>>;
+    expect(messages[0]).toEqual({
+      role: "tool",
+      tool_call_id: "toolu_1",
+      content: "[tool still running] job_42 started",
+    });
+    expect(messages[1]).toEqual({
+      role: "tool",
+      tool_call_id: "toolu_2",
+      content: "done",
+    });
+  });
+
+  it("A-P1-1 / A-P1-3 适配器：mapFinishReason（D3 pause_turn→stop、model_context_window_exceeded→length）+ extras.output_config 跳过 R2", async () => {
+    const { anthropicAdapter } = await import("../src/providers/anthropic");
+    // D3：pause_turn → stop；model_context_window_exceeded → length
+    const pauseOut = anthropicAdapter.transformResponse?.({
+      id: "msg_p",
+      model: "claude-test",
+      content: [{ type: "text", text: "paused" }],
+      stop_reason: "pause_turn",
+      usage: { input_tokens: 10, output_tokens: 5 },
+    }) as { choices: Array<{ finish_reason: string | null }> } | undefined;
+    expect(pauseOut?.choices[0]?.finish_reason).toBe("stop");
+
+    const ctxOut = anthropicAdapter.transformResponse?.({
+      id: "msg_c",
+      model: "claude-test",
+      content: [{ type: "text", text: "cut" }],
+      stop_reason: "model_context_window_exceeded",
+      usage: { input_tokens: 10, output_tokens: 5 },
+    }) as { choices: Array<{ finish_reason: string | null }> } | undefined;
+    expect(ctxOut?.choices[0]?.finish_reason).toBe("length");
+
+    // extras.output_config 存在时跳过 R2，不覆写 thinking，且写回 resumption
+    const req = anthropicAdapter.buildRequest(
+      {
+        kind: "chat",
+        model: "claude-opus-5-6",
+        stream: false,
+        body: {
+          model: "claude-opus-5-6",
+          max_tokens: 100,
+          reasoning_effort: "high",
+          messages: [{ role: "user", content: "hi" }],
+        },
+        anthropicExtras: {
+          output_config: { effort: "max" },
+          resumption: { token: "res_1" },
+        },
+      },
+      {
+        type: "anthropic",
+        baseUrl: "https://upstream.test",
+        apiKey: "sk-test",
+        models: { "claude-opus-5-6": "deepseek-v4-pro" },
+        thinkingMode: "adaptive",
+      },
+    );
+    const parsed = JSON.parse(String(req.init.body)) as Record<string, unknown>;
+    expect(parsed["model"]).toBe("deepseek-v4-pro");
+    expect(parsed["output_config"]).toEqual({ effort: "max" });
+    expect(parsed["thinking"]).toBeUndefined();
+    expect(parsed["resumption"]).toEqual({ token: "res_1" });
+  });
+
+  it("A-P1-5：兼容上游模型别名回归（claude-opus-5-6[1m] / claude-sonnet-5-6 协议检测与模型映射）", async () => {
+    const { detectProtocol } = await import("../src/lib/protocol-detect");
+    const { resolveModelId, strip1mSuffix } = await import("../src/lib/model-id");
+    expect(detectProtocol({ model: "claude-opus-5-6[1m]", messages: [] })).toBe("anthropic");
+    expect(detectProtocol({ model: "claude-sonnet-5-6", messages: [] })).toBe("anthropic");
+    expect(strip1mSuffix("claude-opus-5-6[1m]")).toBe("claude-opus-5-6");
+    expect(
+      resolveModelId({ "claude-opus-5-6": "deepseek-v4-pro" }, "claude-opus-5-6[1m]"),
+    ).toMatchObject({ matched: true, upstream: "deepseek-v4-pro" });
+  });
+});
