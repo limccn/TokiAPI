@@ -31,8 +31,26 @@ import { buildUpstreamHeaders, type UpstreamTarget } from "./ws-headers";
 
 const UNAUTHORIZED_CLOSE = 4001;
 const INTERNAL_CLOSE = 4006;
+export const POLICY_VIOLATION_CLOSE = 1008;
+export const PASSCODE_GATE_TIMEOUT_MS = 15_000;
+export const MAX_QUEUED_MESSAGES = 32;
+export const MAX_QUEUED_BYTES = 64 * 1024;
 const MAX_PASSCODE_LENGTH = 128;
 const MIN_PASSCODE_LENGTH = 6;
+const FRAME_TEXT_ENCODER = new TextEncoder();
+
+function estimateFrameBytes(data: unknown): number {
+  if (typeof data === "string") {
+    return FRAME_TEXT_ENCODER.encode(data).byteLength;
+  }
+  if (data instanceof ArrayBuffer) {
+    return data.byteLength;
+  }
+  if (ArrayBuffer.isView(data)) {
+    return data.byteLength;
+  }
+  return 0;
+}
 
 type WebSocketPairLike = { 0: WebSocket; 1: WebSocket };
 
@@ -248,50 +266,130 @@ export async function wsHandler(c: Context<AppEnv>): Promise<Response> {
   }
 
   // Passcode gate: accept the browser socket first, consume exactly one
-  // `passcode` text message, then open the upstream connection.
+  // `passcode` text message (with timeout & bounded pre-handshake queue),
+  // then open the upstream connection.
   const pair = new WebSocketPair() as unknown as WebSocketPairLike;
   const client = pair[0];
   const server = pair[1];
   server.accept();
+  attachPasscodeGate(server, (passcode) => connectUpstream(target, passcode, clientIp));
+  void c;
+  return new Response(null, { status: 101, webSocket: client });
+}
+
+export interface PasscodeGateOptions {
+  timeoutMs?: number;
+  maxQueuedMessages?: number;
+  maxQueuedBytes?: number;
+}
+
+/**
+ * 浏览器 WebSocket passcode 握手门禁（Phase 2 加固）：
+ * - 首个 `passcode` 帧必须在 `timeoutMs`（默认 15s）内到达，否则发 `passcode_timeout` 并关闭；
+ * - 等待上游建链期间的预缓冲队列受条数（默认 32）与字节数（默认 64 KiB）双上限保护，超限以 1008 关闭；
+ * - 客户端在握手期间提前关闭/出错时立即清理定时器和缓冲队列，并在上游晚到时关闭上游 socket。
+ */
+export function attachPasscodeGate(
+  server: WebSocket,
+  connect: (passcode: string) => Promise<WebSocket | Response>,
+  options?: PasscodeGateOptions,
+): void {
+  const timeoutMs = options?.timeoutMs ?? PASSCODE_GATE_TIMEOUT_MS;
+  const maxMessages = options?.maxQueuedMessages ?? MAX_QUEUED_MESSAGES;
+  const maxBytes = options?.maxQueuedBytes ?? MAX_QUEUED_BYTES;
+
   const queued: unknown[] = [];
+  let queuedBytes = 0;
+  let closed = false;
   let gatewayStarted = false;
   let firstMessageSeen = false;
 
+  const cleanupGate = (): void => {
+    clearTimeout(gateTimer);
+    server.removeEventListener("message", queueMessages);
+    server.removeEventListener("message", onFirstMessage);
+    server.removeEventListener("close", onEarlyClose);
+    server.removeEventListener("error", onEarlyClose);
+  };
+
+  const onEarlyClose = (): void => {
+    if (closed || gatewayStarted) return;
+    closed = true;
+    cleanupGate();
+    queued.length = 0;
+    queuedBytes = 0;
+  };
+
   const queueMessages = (event: MessageEvent): void => {
-    if (gatewayStarted) return;
+    if (gatewayStarted || closed) return;
     if (!firstMessageSeen) {
       // The first frame is the gate: a passcode frame is consumed, a protocol
-      // frame is forwarded by startGateway after the upstream handshake.
+      // frame is rejected by startGateway.
       firstMessageSeen = true;
       return;
     }
+    const frameBytes = estimateFrameBytes(event.data);
+    if (queued.length + 1 > maxMessages || queuedBytes + frameBytes > maxBytes) {
+      closed = true;
+      cleanupGate();
+      queued.length = 0;
+      queuedBytes = 0;
+      closeWithError(
+        server,
+        "queue_overflow",
+        "too many queued frames before handshake",
+        POLICY_VIOLATION_CLOSE,
+      );
+      return;
+    }
     queued.push(event.data);
+    queuedBytes += frameBytes;
   };
-  server.addEventListener("message", queueMessages);
 
   const startGateway = async (raw: unknown): Promise<void> => {
+    clearTimeout(gateTimer);
+    if (closed) return;
     const passcode = parsePasscodeMessage(raw);
     if (passcode === null) {
-      server.removeEventListener("message", queueMessages);
+      closed = true;
+      cleanupGate();
+      queued.length = 0;
+      queuedBytes = 0;
       closeWithError(server, "passcode_required", "a passcode is required", UNAUTHORIZED_CLOSE);
       return;
     }
     let upstream: WebSocket | Response;
     try {
-      upstream = await connectUpstream(target, passcode, clientIp);
+      upstream = await connect(passcode);
     } catch {
+      if (closed) return;
+      closed = true;
+      cleanupGate();
+      queued.length = 0;
+      queuedBytes = 0;
       closeWithError(server, "transport_failed", "relay is unavailable", INTERNAL_CLOSE);
       return;
     }
     if (upstream instanceof Response) {
+      if (closed) return;
+      closed = true;
+      cleanupGate();
+      queued.length = 0;
+      queuedBytes = 0;
       closeWithError(server, "transport_failed", "relay is unavailable", INTERNAL_CLOSE);
       return;
     }
+    if (closed) {
+      try {
+        upstream.close(1000, "client_gone");
+      } catch {
+        // Ignore close error on late upstream.
+      }
+      return;
+    }
     gatewayStarted = true;
+    cleanupGate();
     pipe(server, upstream);
-    // Keep queueing until `pipe` is attached: messages sent between the
-    // passcode and the upstream handshake (typically `hello`) must not be lost.
-    server.removeEventListener("message", queueMessages);
     for (const message of queued.splice(0)) {
       const data = await toSendable(message);
       if (data === null) continue;
@@ -301,18 +399,29 @@ export async function wsHandler(c: Context<AppEnv>): Promise<Response> {
         break;
       }
     }
+    queuedBytes = 0;
   };
 
-  server.addEventListener(
-    "message",
-    (event) => {
-      void startGateway(event.data);
-    },
-    { once: true },
-  );
+  const onFirstMessage = (event: MessageEvent): void => {
+    void startGateway(event.data);
+  };
 
-  // Any message that arrives after the first but before the gateway is ready
-  // has already been queued by `queueMessages`.
-  void c;
-  return new Response(null, { status: 101, webSocket: client });
+  const gateTimer = setTimeout(() => {
+    if (firstMessageSeen || closed) return;
+    closed = true;
+    cleanupGate();
+    queued.length = 0;
+    queuedBytes = 0;
+    closeWithError(
+      server,
+      "passcode_timeout",
+      "passcode handshake timed out",
+      UNAUTHORIZED_CLOSE,
+    );
+  }, timeoutMs);
+
+  server.addEventListener("close", onEarlyClose);
+  server.addEventListener("error", onEarlyClose);
+  server.addEventListener("message", queueMessages);
+  server.addEventListener("message", onFirstMessage, { once: true });
 }
