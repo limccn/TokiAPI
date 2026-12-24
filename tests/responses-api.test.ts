@@ -546,6 +546,138 @@ describe("buildInternalFromResponses（入站映射）", () => {
     ).toEqual([{ role: "user", content: "hi" }]);
   });
 
+  it("P0-2：shell_call / local_shell_call / apply_patch_call 配对及单边 → 降级丢弃 + 告警（不再 400）", () => {
+    const warnings: Array<{ event: string; fields?: Record<string, unknown> }> = [];
+    const logger = {
+      debug: () => {},
+      info: () => {},
+      warn: (event: string, fields?: Record<string, unknown>) => {
+        warnings.push({ event, fields });
+      },
+      error: () => {},
+    };
+    const result = buildInternalFromResponses(
+      {
+        model: MODEL,
+        input: [
+          { type: "shell_call", call_id: "sh_1", action: { commands: ["ls"] } },
+          { type: "shell_call_output", call_id: "sh_1", output: "ok" },
+          { type: "local_shell_call", call_id: "lsh_1", action: { command: ["pwd"] } },
+          { type: "local_shell_call_output", call_id: "lsh_1", output: "/tmp" },
+          { type: "apply_patch_call", call_id: "ap_1", operation: { type: "update_file" } },
+          { type: "apply_patch_call_output", call_id: "ap_1", status: "completed" },
+          // 单边中断历史
+          { type: "shell_call", call_id: "sh_orphan", action: { commands: ["echo"] } },
+          { role: "user", content: "continue" },
+        ],
+      },
+      logger,
+    );
+    expect(result["messages"]).toEqual([{ role: "user", content: "continue" }]);
+    const droppedTypes = warnings
+      .filter((w) => w.event === "responses_paired_item_dropped")
+      .map((w) => w.fields?.["type"]);
+    expect(droppedTypes).toEqual([
+      "shell_call",
+      "shell_call_output",
+      "local_shell_call",
+      "local_shell_call_output",
+      "apply_patch_call",
+      "apply_patch_call_output",
+      "shell_call",
+    ]);
+  });
+
+  it("P0-2：compaction / compaction_summary / configuration_update / item_reference → 丢弃 + 告警；未知类型仍 400", () => {
+    const droppedFields: string[] = [];
+    const logger = {
+      debug: () => {},
+      info: () => {},
+      warn: (event: string, fields?: Record<string, unknown>) => {
+        if (event === "responses_field_dropped" && typeof fields?.["field"] === "string") {
+          droppedFields.push(fields["field"]);
+        }
+      },
+      error: () => {},
+    };
+    const result = buildInternalFromResponses(
+      {
+        model: MODEL,
+        input: [
+          { type: "compaction", id: "cmp_1", encrypted_content: "enc" },
+          { type: "compaction_summary", id: "cmps_1", summary: "s" },
+          { type: "configuration_update", reasoning: { effort: "high" } },
+          { type: "item_reference", id: "msg_prev" },
+          { role: "user", content: "next" },
+        ],
+      },
+      logger,
+    );
+    expect(result["messages"]).toEqual([{ role: "user", content: "next" }]);
+    expect(droppedFields).toEqual([
+      "compaction_item",
+      "compaction_summary_item",
+      "configuration_update_item",
+      "item_reference_item",
+    ]);
+    expect(() =>
+      buildInternalFromResponses({
+        model: MODEL,
+        input: [{ type: "totally_unknown_item", foo: "bar" }],
+      }),
+    ).toThrow(/Unsupported input item type 'totally_unknown_item'/);
+  });
+
+  it("P0-3：assistant 历史重放含 output_text / refusal 内容块 → 完整保留文本", () => {
+    const result = buildInternalFromResponses({
+      model: MODEL,
+      input: [
+        { role: "user", content: [{ type: "input_text", text: "question 1" }] },
+        {
+          type: "message",
+          role: "assistant",
+          content: [{ type: "output_text", text: "prior assistant reply", annotations: [] }],
+        },
+        {
+          type: "message",
+          role: "assistant",
+          content: [{ type: "refusal", refusal: "cannot comply" }],
+        },
+        { role: "user", content: "follow up" },
+      ],
+    });
+    expect(result["messages"]).toEqual([
+      { role: "user", content: "question 1" },
+      { role: "assistant", content: "prior assistant reply" },
+      { role: "assistant", content: "cannot comply" },
+      { role: "user", content: "follow up" },
+    ]);
+  });
+
+  it("P1-3：text.verbosity（含无 format 场景）→ 记录 responses_field_dropped 告警", () => {
+    const droppedFields: string[] = [];
+    const logger = {
+      debug: () => {},
+      info: () => {},
+      warn: (event: string, fields?: Record<string, unknown>) => {
+        if (event === "responses_field_dropped" && typeof fields?.["field"] === "string") {
+          droppedFields.push(fields["field"]);
+        }
+      },
+      error: () => {},
+    };
+    const result = buildInternalFromResponses(
+      {
+        model: MODEL,
+        input: "hi",
+        text: { verbosity: "low" },
+      },
+      logger,
+    );
+    expect(result["response_format"]).toBeUndefined();
+    expect(droppedFields).toContain("text.verbosity");
+  });
+
   it("[reasoning, web_search_call, assistant] → pending reasoning 在 dropped item 处一并丢弃", () => {
     // 与 tool_search 先例一致：pending reasoning 不跨越 dropped item 挂给后续 assistant
     // （reasoning 只挂 assistant 消息，不做保真增强）
@@ -1860,5 +1992,110 @@ describe("端到端：缓存（responses: 前缀隔离）", () => {
     expect(await getBalance(userId)).toBe(10);
     expect(await countTxByType(userId, "usage")).toBe(0);
     expect(await latestLogStatus(userId)).toBe("cached");
+  });
+});
+
+describe("P0-1 端到端：Responses deferToInternal（verbatim 免疫新 item / convert fail-closed / D7 红线一致）", () => {
+  it("verbatim responses 上游收到未收录新 item → 200 原样透传；D7 无状态红线仍 400", async () => {
+    const userId = await setupUser("resp-defer-verbatim@test.dev", 10);
+    const { plaintext } = await setupKey(userId);
+    const verbatimModel = "codex-verbatim-model";
+
+    const verbatimPid = await setupProviderWithModel(verbatimModel);
+    const db = createDb(env);
+    await db
+      .update(providers)
+      .set({
+        protocols: JSON.stringify({
+          responses: { policy: "verbatim" },
+        }),
+      })
+      .where(eq(providers.id, verbatimPid));
+    await setupPrice(verbatimModel, INPUT_PRICE, INPUT_PRICE, INPUT_PRICE / 4, OUTPUT_PRICE, OUTPUT_PRICE);
+
+    let capturedBody = "";
+    stubUpstreamFetch((_url, init) => {
+      capturedBody = String(init.body ?? "");
+      return new Response(
+        JSON.stringify({
+          id: "resp_verbatim_ok",
+          object: "response",
+          created_at: 1_700_000_000,
+          status: "completed",
+          model: verbatimModel,
+          output: [
+            {
+              type: "message",
+              id: "msg_v",
+              status: "completed",
+              role: "assistant",
+              content: [{ type: "output_text", text: "ok", annotations: [] }],
+            },
+          ],
+          output_text: "ok",
+          usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    try {
+      const futurePayload = {
+        model: verbatimModel,
+        input: [
+          { type: "future_codex_item", payload: { v: 1 } },
+          { role: "user", content: "hi" },
+        ],
+      };
+      const verbatimRes = await postResponses(plaintext, JSON.stringify(futurePayload));
+      expect(verbatimRes.status).toBe(200);
+      const forwarded = JSON.parse(capturedBody) as { input: Array<{ type?: string }> };
+      expect(forwarded["input"][0]?.["type"]).toBe("future_codex_item");
+
+      // D7 无状态红线在 verbatim 路径同样 400
+      const vStateless = await postResponses(
+        plaintext,
+        JSON.stringify({ model: verbatimModel, input: "hi", previous_response_id: "resp_1" }),
+      );
+      expect(vStateless.status).toBe(400);
+      const errJson = (await vStateless.json()) as { error: { message: string } };
+      expect(errJson.error.message).toContain("previous_response_id");
+    } finally {
+      await db
+        .update(providers)
+        .set({ protocols: null })
+        .where(eq(providers.id, verbatimPid));
+    }
+  });
+
+  it("convert 上游收到未收录新 item → 仍 fail-closed 400；D7 无状态红线 400", async () => {
+    const userId = await setupUser("resp-defer-convert@test.dev", 10);
+    const { plaintext } = await setupKey(userId);
+    const convertModel = "codex-convert-model";
+
+    await setupProviderWithModel(convertModel);
+    await setupPrice(convertModel, INPUT_PRICE, INPUT_PRICE, INPUT_PRICE / 4, OUTPUT_PRICE, OUTPUT_PRICE);
+
+    const convertRes = await postResponses(
+      plaintext,
+      JSON.stringify({
+        model: convertModel,
+        input: [
+          { type: "future_codex_item", payload: { v: 1 } },
+          { role: "user", content: "hi" },
+        ],
+      }),
+    );
+    expect(convertRes.status).toBe(400);
+    const convertErr = (await convertRes.json()) as { error: { message: string } };
+    expect(convertErr.error.message).toContain("future_codex_item");
+
+    const cStateless = await postResponses(
+      plaintext,
+      JSON.stringify({ model: convertModel, input: "hi", previous_response_id: "resp_1" }),
+    );
+    expect(cStateless.status).toBe(400);
+    const statelessErr = (await cStateless.json()) as { error: { message: string } };
+    expect(statelessErr.error.message).toContain("previous_response_id");
   });
 });

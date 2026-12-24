@@ -44,19 +44,33 @@ const DROPPED_INPUT_ITEM_TYPES = new Set([
   "mcp_list_tools",
   "mcp_approval_request",
   "mcp_approval_response",
+  // 2026-12-24（12-24-codex-v0180-protocol-adaptation，P0-2）：Codex v0.17x-0.180+ 与
+  // Responses API 新增的上下文压缩及状态同步 item（Chat 上游无对应物，drop+warn 防 400 毒线程）。
+  "compaction",
+  "compaction_summary",
+  "configuration_update",
+  "item_reference",
 ]);
 
 /**
- * 配对类型（call_id 成对）的明确降级名单（10-16 批次 1；2026-11-20 最新 Codex 真实重放触发）：
- * `custom_tool_call` / `computer_call` 及其 output 当前无 Chat 对应物。逐项丢弃 + 告警：
- * 两侧都丢 ⇒ 不产生孤儿 tool 消息；单边出现（中断历史）同样丢弃。verbatim 上游仍收到
- * 原始 body；convert 上游会丢失该工具历史（已知损失，优于 toInternal 400 造成的线程永久毒化）。
+ * 配对类型（call_id 成对）的明确降级名单（10-16 批次 1；2026-11-20 最新 Codex 真实重放触发；
+ * 2026-12-24 P0-2 扩充环境工具 6 类）：
+ * `custom_tool_call` / `computer_call` / `shell_call` / `local_shell_call` / `apply_patch_call`
+ * 及其 `_output` 当前无 Chat 对应物。逐项丢弃 + 告警：两侧都丢 ⇒ 不产生孤儿 tool 消息；
+ * 单边出现（中断历史）同样丢弃。verbatim 上游仍收到原始 body；convert 上游会丢失该工具历史
+ * （已知损失，优于 toInternal 400 造成的线程永久毒化）。
  */
 const PAIRED_DROPPED_INPUT_ITEM_TYPES = new Set([
   "custom_tool_call",
   "custom_tool_call_output",
   "computer_call",
   "computer_call_output",
+  "shell_call",
+  "shell_call_output",
+  "local_shell_call",
+  "local_shell_call_output",
+  "apply_patch_call",
+  "apply_patch_call_output",
 ]);
 
 export function parseIncludeReasoning(body: JsonObject, logger: Logger): boolean {
@@ -493,9 +507,15 @@ function pushMessageItem(
       }
       const b = block as JsonObject;
       const type = b["type"];
-      if (type === "input_text") {
+      if (type === "input_text" || type === "output_text") {
+        // P0-3：assistant 多轮历史重放使用 output_text（含本网关 outbound/stream 输出形态）；
+        // 此前被 else 分支丢弃会导致 convert 路径静默丢失全部历史 assistant 文本。
         if (typeof b["text"] === "string") {
           textParts.push(b["text"]);
+        }
+      } else if (type === "refusal") {
+        if (typeof b["refusal"] === "string" && b["refusal"].length > 0) {
+          textParts.push(b["refusal"]);
         }
       } else if (type === "input_image") {
         const image = inputImageToImageUrl(b, logger);
@@ -719,12 +739,17 @@ function buildToolChoice(
   return null;
 }
 
-/** text.format → response_format（json_schema / json_object；其余格式丢弃 + 告警）。 */
+/** text.format → response_format（json_schema / json_object；其余格式与 text.verbosity 丢弃 + 告警）。 */
 function buildResponseFormat(text: unknown, logger: Logger): unknown {
   if (!text || typeof text !== "object") {
     return null;
   }
-  const format = (text as JsonObject)["format"];
+  const textObj = text as JsonObject;
+  // P1-3（Codex v0.180 --verbosity）：Chat 转换路径不透传 text.verbosity，显式告警而非静默忽略
+  if (textObj["verbosity"] !== undefined) {
+    logDropped(logger, "text.verbosity");
+  }
+  const format = textObj["format"];
   if (!format || typeof format !== "object") {
     return null;
   }
