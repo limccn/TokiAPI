@@ -48,7 +48,7 @@ export default function MekiOverviewPage() {
   if (config.isLoading) {
     return (
       <PageContainer>
-        <PageHeader title="Meki" description="Your Tokimeki namespace, sessions and tokens." />
+        <PageHeader title="Tokimeki" description="Your Tokimeki namespace, sessions and tokens." />
         <PageLoading />
       </PageContainer>
     );
@@ -57,7 +57,7 @@ export default function MekiOverviewPage() {
   if (!enabled) {
     return (
       <PageContainer>
-        <PageHeader title="Meki" description="Your Tokimeki namespace, sessions and tokens." />
+        <PageHeader title="Tokimeki" description="Your Tokimeki namespace, sessions and tokens." />
         <EmptyState
           title="Tokimeki is not configured"
           description="Set TOKIMEKI_JWT_PRIVATE_JWK and TOKIMEKI_RELAY_URL to enable the console."
@@ -75,7 +75,7 @@ export default function MekiOverviewPage() {
   return (
     <PageContainer>
       <PageHeader
-        title="Meki"
+        title="Tokimeki"
         description="Your Tokimeki namespace, sessions and tokens."
         actions={
           <>

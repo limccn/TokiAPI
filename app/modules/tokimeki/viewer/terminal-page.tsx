@@ -22,7 +22,7 @@ import {
   RotateCcw,
   SendHorizontal,
 } from "lucide-react";
-import { useIsMobile } from "@/hooks/use-media-query";
+import { useIsMobile, useMediaQuery } from "@/hooks/use-media-query";
 import {
   TokimekiViewerClient,
   type DisplayFixedSize,
@@ -63,20 +63,6 @@ function codeFromHash(): string | null {
   if (!hash.startsWith("#t-")) return null;
   const code = hash.slice(3);
   return code.length > 0 ? code : null;
-}
-
-/** SSR-safe boolean media query (initial false, real value after mount). */
-function useMediaFlag(query: string): boolean {
-  const [matches, setMatches] = useState(false);
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const mql = window.matchMedia(query);
-    const update = () => setMatches(mql.matches);
-    update();
-    mql.addEventListener("change", update);
-    return () => mql.removeEventListener("change", update);
-  }, [query]);
-  return matches;
 }
 
 type KeypadItem =
@@ -251,8 +237,8 @@ export default function TerminalPage() {
   const [draft, setDraft] = useState("");
   const [modifiers, setModifiers] = useState<ModifierState>(NO_MODIFIERS);
   const [forcedLandscape, setForcedLandscape] = useState(false);
-  const isCoarsePointer = useMediaFlag("(pointer: coarse)");
-  const isLandscapeDevice = useMediaFlag("(orientation: landscape)");
+  const isCoarsePointer = useMediaQuery("(pointer: coarse)");
+  const isLandscapeDevice = useMediaQuery("(orientation: landscape)");
   const isMobile = useIsMobile() || isCoarsePointer;
   const landscape = isLandscapeDevice || forcedLandscape;
 

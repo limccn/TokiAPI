@@ -20,7 +20,7 @@ wrangler.prod.jsonc
 # 维护者 staging/临时环境 fork（同属个性化部署配置，不随仓库分发）
 wrangler.stg.jsonc
 
-# UI 审计产物（脚本入库，会话/截图本地留存）
+# UI 审计脚本与截图产物（全目录本地留存，不入库）
 scripts/ui-audit/
 
 # 发布窗口的旧资源备份（runbook §2.1 的 `wrangler d1 export` 转储与 secret 名清单）
