@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { KeyRound } from "lucide-react";
 import { useApiConfig } from "@/hooks/use-api-config";
+import { useClampedPagination } from "@/hooks/use-clamped-pagination";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
@@ -19,7 +20,6 @@ import { useTokimekiTokens } from "@/modules/tokimeki/hooks/use-tokimeki-tokens"
 import {
   CONSOLE_PAGE_SIZE,
   filterTokensByStatus,
-  paginate,
 } from "@/modules/tokimeki/lib/console-list";
 import type { TokenStatus } from "@/modules/tokimeki/lib/token-status";
 import type { CreateTokimekiTokenOutput } from "@/modules/tokimeki/types";
@@ -39,7 +39,9 @@ export default function MekiTokensPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [created, setCreated] = useState<CreateTokimekiTokenOutput | null>(null);
   const [statusFilter, setStatusFilter] = useState<TokenStatus>("active");
-  const [page, setPage] = useState(0);
+  const items = tokensQuery.data?.items ?? [];
+  const filteredTokens = filterTokensByStatus(items, statusFilter);
+  const { page: safePage, setPage, pageItems } = useClampedPagination(filteredTokens);
 
   if (config.isLoading) {
     return (
@@ -62,15 +64,7 @@ export default function MekiTokensPage() {
     );
   }
 
-  const items = tokensQuery.data?.items ?? [];
   const namespace = namespaceQuery.data?.namespace;
-  const filteredTokens = filterTokensByStatus(items, statusFilter);
-  const { pageItems, safePage } = paginate(filteredTokens, page);
-  // paginate() clamps only the rendered slice; sync the state so a later list
-  // growth cannot resurrect an out-of-range page (render-time adjustment).
-  if (safePage !== page) {
-    setPage(safePage);
-  }
 
   return (
     <PageContainer>

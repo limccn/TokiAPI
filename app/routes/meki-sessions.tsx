@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import { useApiConfig } from "@/hooks/use-api-config";
+import { useClampedPagination } from "@/hooks/use-clamped-pagination";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
@@ -21,7 +22,6 @@ import {
 import {
   CONSOLE_PAGE_SIZE,
   filterInvitesByStatus,
-  paginate,
   type InviteStatusFilter,
 } from "@/modules/tokimeki/lib/console-list";
 import type { InviteSummaryOutput } from "@/modules/tokimeki/types";
@@ -44,7 +44,9 @@ export default function MekiSessionsPage() {
   const [shareTarget, setShareTarget] = useState<InviteSummaryOutput | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<InviteSummaryOutput | null>(null);
   const [statusFilter, setStatusFilter] = useState<InviteStatusFilter>("active");
-  const [page, setPage] = useState(0);
+  const invites = invitesQuery.data?.items ?? [];
+  const filteredInvites = filterInvitesByStatus(invites, statusFilter);
+  const { page: safePage, setPage, pageItems } = useClampedPagination(filteredInvites);
 
   if (config.isLoading) {
     return (
@@ -67,15 +69,7 @@ export default function MekiSessionsPage() {
     );
   }
 
-  const invites = invitesQuery.data?.items ?? [];
   const namespace = namespaceQuery.data?.namespace;
-  const filteredInvites = filterInvitesByStatus(invites, statusFilter);
-  const { pageItems, safePage } = paginate(filteredInvites, page);
-  // paginate() clamps only the rendered slice; sync the state so a later list
-  // growth cannot resurrect an out-of-range page (render-time adjustment).
-  if (safePage !== page) {
-    setPage(safePage);
-  }
 
   return (
     <PageContainer>
