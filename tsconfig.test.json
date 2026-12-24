@@ -16,6 +16,7 @@
   // tsconfig.viewer-test.json (DOM libs) instead of the worker-types project.
   "exclude": [
     "tests/tokimeki-viewer-e2e.test.ts",
-    "tests/tokimeki-viewer-passcode.unit.test.ts"
+    "tests/tokimeki-viewer-passcode.unit.test.ts",
+    "tests/ui"
   ]
 }
