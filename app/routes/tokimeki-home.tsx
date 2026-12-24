@@ -14,14 +14,9 @@
 // (no Env/Config segment) and no windowTui input.
 import { useEffect, useRef, useState } from "react";
 import {
-  Check,
-  ChevronDown,
-  Copy,
   ExternalLink,
   LayoutDashboard,
   LogIn,
-  Pencil,
-  RotateCcw,
 } from "lucide-react";
 import { Link, useLocation } from "react-router";
 import { useApiConfig } from "@/hooks/use-api-config";
@@ -88,206 +83,19 @@ import { Switch } from "@/components/ui/switch";
 type Step = 1 | 2 | 3;
 type Action = "host" | "attach";
 
-const INSTALL_COMMAND = "npm install -g @limccn/tokimeki@latest";
-const SKIP_COOKIE = "tokimeki_skip_install";
-
-function triggerBlobDownload(content: string, mimeType: string, filename: string): void {
-  const url = URL.createObjectURL(new Blob([content], { type: mimeType }));
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function agentLabel(agent: AgentKind): string {
-  return ACP_COMMANDS.find((entry) => entry.id === agent)?.label ?? agent;
-}
-
-function readSkipCookie(): boolean {
-  return document.cookie
-    .split(";")
-    .some((entry) => entry.trim() === `${SKIP_COOKIE}=1`);
-}
-
-function writeSkipCookie(enabled: boolean): void {
-  // ON keeps the flag for a year; OFF lets it lapse immediately.
-  document.cookie =
-    enabled === true
-      ? `${SKIP_COOKIE}=1; max-age=31536000; path=/; SameSite=Lax`
-      : `${SKIP_COOKIE}=; max-age=0; path=/; SameSite=Lax`;
-}
-
-interface HostOptions {
-  readonly passcode?: string;
-  readonly windowSize?: string;
-}
-
-interface HostResult {
-  readonly token: string;
-  readonly namespace: string;
-  readonly session: string;
-  readonly sessionToken: string;
-  readonly inviteUrl: string;
-  readonly expiresAt: string | null;
-  readonly anonymous: boolean;
-  readonly allowWeb: boolean;
-  readonly options: HostOptions;
-}
-
-interface AttachResult {
-  readonly session: string;
-  readonly token: string;
-  /** Absolute share URL for the browser-open shortcut; null on direct attach. */
-  readonly webUrl: string | null;
-  readonly mode: "viewer" | "listener";
-  readonly allowWeb: boolean;
-  readonly passcodeRequired: boolean;
-  readonly passcode?: string;
-  readonly expiresAt: string | null;
-}
-
-function CopyButton({ value, iconOnly = false }: { value: string; iconOnly?: boolean }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      aria-label={iconOnly ? "Copy" : undefined}
-      className={cn(iconOnly && "shrink-0")}
-      onClick={async () => {
-        setCopied(await copyToClipboard(value));
-        window.setTimeout(() => setCopied(false), 1200);
-      }}
-    >
-      {copied ? <Check /> : <Copy />}
-      {iconOnly ? null : copied ? "Copied" : "Copy"}
-    </Button>
-  );
-}
-
-/** Session-details quote row: fixed label / wrapping value / fixed Copy. */
-function CopyRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex min-w-0 items-center gap-2.5 rounded-r-md border-l-[3px] border-border bg-muted/60 px-3 py-1.5">
-      <span className="w-16 shrink-0 text-[11px] text-muted-foreground">{label}</span>
-      <code className="min-w-0 flex-1 break-all font-mono text-xs [overflow-wrap:anywhere]">
-        {value}
-      </code>
-      <CopyButton value={value} iconOnly />
-    </div>
-  );
-}
-
-/** Input disabled by default with fixed-width regenerate + edit-toggle buttons.
- *  `prefix` renders a fixed namespace segment inside the same control. */
-function EditableField({
-  id,
-  label,
-  value,
-  placeholder,
-  inputMode,
-  prefix,
-  onChange,
-  onRegenerate,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  placeholder?: string;
-  inputMode?: "numeric";
-  prefix?: string;
-  onChange: (value: string) => void;
-  onRegenerate: () => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const input = (
-    <Input
-      id={id}
-      value={value}
-      placeholder={placeholder}
-      inputMode={inputMode}
-      readOnly={!editing}
-      onChange={(event) => onChange(event.target.value)}
-      className={cn(
-        "min-w-0 flex-1 font-mono text-xs",
-        !editing && "bg-muted/50 text-muted-foreground",
-        prefix !== undefined &&
-          "h-full rounded-none border-0 bg-transparent shadow-none focus-visible:ring-0",
-      )}
-    />
-  );
-  return (
-    <div className="space-y-1">
-      <Label htmlFor={id} className="text-xs">{label}</Label>
-      <div className="flex items-center gap-2">
-        {prefix === undefined ? (
-          input
-        ) : (
-          <div
-            className={cn(
-              "flex h-9 min-w-0 flex-1 items-stretch overflow-hidden rounded-md border border-input focus-within:ring-2 focus-within:ring-ring",
-              !editing && "bg-muted/50",
-            )}
-          >
-            <span className="flex items-center border-r bg-muted/40 px-2 font-mono text-xs text-muted-foreground">
-              {prefix}.
-            </span>
-            {input}
-          </div>
-        )}
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          aria-label={`Regenerate ${label}`}
-          title="Regenerate"
-          onClick={onRegenerate}
-        >
-          <RotateCcw />
-        </Button>
-        <Button
-          type="button"
-          variant={editing ? "default" : "outline"}
-          size="icon"
-          aria-label={`${editing ? "Finish editing" : "Edit"} ${label}`}
-          title={editing ? "Finish editing" : "Edit"}
-          onClick={() => setEditing(!editing)}
-        >
-          {editing ? <Check /> : <Pencil />}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-/** Single-column collapsible option row; trailing slot sits on the summary line.
- *  标题前的 ▼/▲ 三角指示展开状态（group-open 旋转，无需受控 state）。 */
-function OptionSection({
-  title,
-  children,
-  trailing,
-}: {
-  title: string;
-  children: React.ReactNode;
-  trailing?: React.ReactNode;
-}) {
-  return (
-    <details className="group rounded-lg border">
-      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 text-sm font-medium [&::-webkit-details-marker]:hidden">
-        <ChevronDown
-          aria-hidden="true"
-          className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
-        />
-        {title}
-        <span className="flex-1" />
-        {trailing}
-      </summary>
-      <div className="space-y-3 border-t px-3 py-3">{children}</div>
-    </details>
-  );
-}
+import {
+  agentLabel,
+  CopyRow,
+  EditableField,
+  INSTALL_COMMAND,
+  OptionSection,
+  readSkipCookie,
+  triggerBlobDownload,
+  writeSkipCookie,
+  type AttachResult,
+  type HostOptions,
+  type HostResult,
+} from "@/modules/tokimeki/hub/primitives";
 
 export default function TokimekiHomePage() {
   const config = useApiConfig();
@@ -1454,3 +1262,4 @@ export default function TokimekiHomePage() {
     </PageContainer>
   );
 }
+
