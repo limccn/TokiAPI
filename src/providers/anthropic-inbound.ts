@@ -246,12 +246,15 @@ function pushUserMessage(
       }
     } else if (type === "tool_result") {
       // tool_result → OpenAI tool 消息（tool_use_id 即 tool_call_id；is_error 无对应字段）。
-      // A-P1-4（Async Tools）：status === "running" 时在内容前缀标注，避免 openai 方言模型误判已完成。
-      const rawContent = toolResultContent(b["content"]);
-      const contentStr =
-        b["status"] === "running"
-          ? `[tool still running] ${typeof rawContent === "string" ? rawContent : JSON.stringify(rawContent)}`
-          : rawContent;
+      // A-P1-4（Async Tools）：status === "running" 时在内容前缀标注，避免 openai 方言模型误判已完成；
+      // content 省略/空串时输出 "[tool still running]"，避免出现 "undefined"。
+      const rawContent = b["content"] === undefined ? "" : toolResultContent(b["content"]);
+      let contentStr: unknown = rawContent;
+      if (b["status"] === "running") {
+        const textBody = typeof rawContent === "string" ? rawContent : JSON.stringify(rawContent);
+        contentStr =
+          textBody.length > 0 ? `[tool still running] ${textBody}` : "[tool still running]";
+      }
       messages.push({
         role: "tool",
         tool_call_id: typeof b["tool_use_id"] === "string" ? b["tool_use_id"] : "",

@@ -1795,6 +1795,7 @@ describe("12-24 Anthropic / Claude Code 协议适配（A-P0-2/3、A-P1-1/3/4/5�
           role: "user",
           content: [
             { type: "tool_result", tool_use_id: "toolu_1", status: "running", content: "job_42 started" },
+            { type: "tool_result", tool_use_id: "toolu_empty", status: "running" },
             { type: "tool_result", tool_use_id: "toolu_2", content: "done" },
           ],
         },
@@ -1807,6 +1808,11 @@ describe("12-24 Anthropic / Claude Code 协议适配（A-P0-2/3、A-P1-1/3/4/5�
       content: "[tool still running] job_42 started",
     });
     expect(messages[1]).toEqual({
+      role: "tool",
+      tool_call_id: "toolu_empty",
+      content: "[tool still running]",
+    });
+    expect(messages[2]).toEqual({
       role: "tool",
       tool_call_id: "toolu_2",
       content: "done",
