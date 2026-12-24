@@ -101,6 +101,10 @@ import type { RequestLogRecord } from "../../lib/billing";
 import { buildBillingEvent, sendBillingEvent } from "../../lib/billing-queue";
 import { enqueueUsageEvent } from "../../lib/usage-aggregation";
 import {
+  readJsonBodyWithIdleTimeout,
+  readTextBodyWithIdleTimeout,
+} from "./lib/body-timeout";
+import {
   createAnthropicUsageDetector,
   createResponsesUsageDetector,
   wrapStreamWithSettlement,
@@ -111,96 +115,6 @@ import type { SseFrameTransform } from "../../providers/sse-pipe";
 // 跳过（多候选保留 failover），单候选/全部 openai → 400 fail-closed（不静默丢上下文）。
 const THREAD_REQUIRES_ANTHROPIC =
   "message threads (thread field) require an Anthropic-protocol upstream; this route forwards to an OpenAI-compatible upstream and cannot reconstruct server-side thread state. Disable message threads in the client or configure an Anthropic-dialect provider.";
-
-// U7：非流式上游 body 读取的空闲超时（TTFB 超时只保护响应头前；body 中途停顿由
-// 本 helper 兜底）。逐 chunk 重置计时，超时 → 取消上游读并抛错（调用方按上游错误处理）。
-async function readJsonBodyWithIdleTimeout(
-  resp: Response,
-  timeoutMs: number | undefined,
-): Promise<unknown> {
-  if (timeoutMs === undefined || resp.body === null) {
-    return resp.json();
-  }
-  const reader = resp.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  let idleTimedOut = false;
-  for (;;) {
-    const timer = setTimeout(() => {
-      idleTimedOut = true;
-      void reader.cancel(new Error("idle timeout")).catch(() => {});
-    }, timeoutMs);
-    let result: ReadableStreamReadResult<Uint8Array>;
-    try {
-      result = await reader.read();
-    } finally {
-      clearTimeout(timer);
-    }
-    if (idleTimedOut) {
-      throw new Error("Upstream body idle timeout");
-    }
-    if (result.done) {
-      break;
-    }
-    chunks.push(result.value);
-    total += result.value.length;
-  }
-  const buffer = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    buffer.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return JSON.parse(new TextDecoder().decode(buffer));
-}
-
-// 批次 3（verbatim 非流式，design §4.1 修订段）：上游体读一次**原文**，JSON.parse 由调用方
-// 仅用于用量提取与 model 反伪装判定——恒等映射时原始字节直返，不重序列化。与上面的
-// readJsonBodyWithIdleTimeout 同一套空闲超时循环（刻意复制而非抽公共函数：convert 路径
-// 逐字节零回归红线，本批次不碰它的实现）。
-// 边界 B（批次 4，灰度前必修）：idle 超时触发时 reader.cancel 会令挂起的 read 以 done 结束
-// —— 若不在此显式抛错，截断字节会被静默当完整体返回（合法前缀时甚至当 200 进缓存）。
-// 超时即抛，由调用方按 convert 同契约归一（502 + upstream_non_json_response + 明细错误行
-// + 不缓存）。
-async function readTextBodyWithIdleTimeout(
-  resp: Response,
-  timeoutMs: number | undefined,
-): Promise<string> {
-  if (timeoutMs === undefined || resp.body === null) {
-    return resp.text();
-  }
-  const reader = resp.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  let idleTimedOut = false;
-  for (;;) {
-    const timer = setTimeout(() => {
-      idleTimedOut = true;
-      void reader.cancel(new Error("idle timeout")).catch(() => {});
-    }, timeoutMs);
-    let result: ReadableStreamReadResult<Uint8Array>;
-    try {
-      result = await reader.read();
-    } finally {
-      clearTimeout(timer);
-    }
-    if (idleTimedOut) {
-      throw new Error("Upstream body idle timeout");
-    }
-    if (result.done) {
-      break;
-    }
-    chunks.push(result.value);
-    total += result.value.length;
-  }
-  const buffer = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    buffer.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return new TextDecoder().decode(buffer);
-}
 
 const PATH_BY_KIND: Record<EndpointKind, string> = {
   chat: "/chat/completions",

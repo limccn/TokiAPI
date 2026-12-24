@@ -26,10 +26,9 @@
 //   · **不复用**网关自身的鉴权/计费/用量链路 —— 探测不写 request_logs、不计网关的费、
 //     不消耗网关 key（**但上游那边可能真计费**，见 PROBE_MAX_TOKENS）。
 //
-// ⚠ TODO(批次 0 探针 P1'/P1''，research/batch0-probe-kit.md)：anthropic 面的目标 URL 形态
-// （直连 /v1/messages？OpenRouter 的 /api/v1 前缀？）未实证——本批**保守处理**：探测只消费
-// 解析层产物，不改任何 URL 规则、不预判最终形态；P1'/P1'' 实测后再议 anthropicMessagesUrl
-// 的形态放宽（design §6.1/§9 #2）。
+// 设计约定（Phase 3B / D4 固化）：anthropic 面的目标 URL 严格消费解析层产物
+// `parseResolvedEndpoints`（`anthropicMessagesUrl`），不做额外前缀猜测；非标准前缀
+// 上游（如聚合代理）由部署方通过 custom protocols 的显式路径声明覆盖。
 //
 // httpOptions.body 会**同时**套到所有探测行上（applyHttpBody 是 Object.assign，配置值总是赢）。
 // 若该配置里带的是 chat 专有参数（如 `max_tokens`、`stream`），其他面的行就可能因此报 400 ——
@@ -132,9 +131,8 @@ const PROBE_DIALECT_LABELS: Record<EndpointDialect, string> = {
 
 /**
  * 方言 → 默认鉴权头。与生产适配器的默认头同款（x-api-key + anthropic-version / Bearer）；
- * provider 的 httpOptions.headers 仍可在其上强制覆盖（buildUpstreamHeaders）。
- * ⚠ TODO(P1'/P1'')：anthropic 面是否还需补 Authorization（OpenRouter 形态）未实证，
- * 见 batch0-probe-kit.md——实测前保持解析层 authStyle 的默认，不预判。
+ * 设计约定（Phase 3B / D4 固化）：默认严格遵循方言标准鉴权头，不自动混发 Authorization；
+ * 若上游需要非标准鉴权头（如聚合代理），由 provider 的 `httpOptions.headers` 显式覆盖。
  */
 function probeHeaders(dialect: EndpointDialect, apiKey: string): Record<string, string> {
   if (dialect === "anthropic") {
