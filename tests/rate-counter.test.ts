@@ -8,6 +8,8 @@ import {
   FLUSH_DELTA_THRESHOLD,
   FLUSH_FAIL_BACKOFF_SECONDS,
   FLUSH_MAX_AGE_SECONDS,
+  PRUNE_THRESHOLD,
+  counterMapSizeForTest,
   ensureEntry,
   flushEntry,
   kvKey,
@@ -220,5 +222,28 @@ describe("rate-counter（O1 方案 B）", () => {
 
   it("COUNTER_TTL_SECONDS = 2 × 窗口（常量防回潮）", () => {
     expect(COUNTER_TTL_SECONDS).toBe(120);
+  });
+
+  it("Phase 2 过期清理：超过 PRUNE_THRESHOLD 时回收旧窗口非 flushing 条目，保留活跃与 flushing 条目", () => {
+    const oldWindow = windowStartOf(Date.now());
+    const newWindow = oldWindow + 60;
+
+    // 注入 PRUNE_THRESHOLD 个旧窗口条目；将 keyId=1 标记为 flushing=true
+    for (let id = 1; id <= PRUNE_THRESHOLD; id += 1) {
+      const entry = ensureEntry(id, oldWindow);
+      if (id === 1) {
+        entry.flushing = true;
+      }
+    }
+    expect(counterMapSizeForTest()).toBe(PRUNE_THRESHOLD);
+
+    // 新窗口请求使 counters.size >= PRUNE_THRESHOLD 触发清扫：回收 keyId 2..PRUNE_THRESHOLD，
+    // 保留 keyId=1 (flushing) 与新建的 PRUNE_THRESHOLD+1 (当前窗口)
+    ensureEntry(PRUNE_THRESHOLD + 1, newWindow);
+    expect(counterMapSizeForTest()).toBe(2);
+
+    // 再次写入同窗口新 keyId：当前窗口条目不被误删
+    ensureEntry(PRUNE_THRESHOLD + 2, newWindow);
+    expect(counterMapSizeForTest()).toBe(3);
   });
 });

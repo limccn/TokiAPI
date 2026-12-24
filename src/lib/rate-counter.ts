@@ -16,6 +16,8 @@ export const FLUSH_DELTA_THRESHOLD = 5;
 export const FLUSH_MAX_AGE_SECONDS = 30;
 /** 落账失败退避秒数（防 KV 故障期每请求重试落账）。 */
 export const FLUSH_FAIL_BACKOFF_SECONDS = 5;
+/** counters.size 达此阈值时在 ensureEntry 触发一次过期条目清扫，防止长寿命 isolate 内存无界增长。 */
+export const PRUNE_THRESHOLD = 256;
 
 interface CounterEntry {
   windowStart: number;
@@ -40,6 +42,25 @@ export function windowStartOf(nowMs: number): number {
 }
 
 /**
+ * 清理过期窗口条目（windowStart < currentWindowStart 且非 flushing），返回回收条数。
+ */
+export function pruneExpiredEntries(currentWindowStart: number): number {
+  let removed = 0;
+  for (const [id, entry] of counters) {
+    if (entry.windowStart < currentWindowStart && !entry.flushing) {
+      counters.delete(id);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
+/** 仅单测使用：观测当前 isolate 内存计数器条目数。 */
+export function counterMapSizeForTest(): number {
+  return counters.size;
+}
+
+/**
  * 检查路径：确保窗口条目存在。窗口翻转 → 重置；旧窗口未落账 local 直接丢弃
  * （旧键已无读者——新请求全部用新 windowStart，TTL 120s 自灭，无需翻转落账）。
  */
@@ -47,6 +68,9 @@ export function ensureEntry(keyId: number, windowStart: number): CounterEntry {
   const existing = counters.get(keyId);
   if (existing && existing.windowStart === windowStart) {
     return existing;
+  }
+  if (counters.size >= PRUNE_THRESHOLD) {
+    pruneExpiredEntries(windowStart);
   }
   const entry: CounterEntry = {
     windowStart,
