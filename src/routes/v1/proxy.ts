@@ -138,6 +138,18 @@ export interface ProxyEndpointOptions<B = Record<string, unknown>> {
   kind?: EndpointKind;
   /** 入站协议 → 内部 OpenAI Chat 形态；默认恒等（chat/completions/embeddings 端点）。 */
   toInternal?: (body: B) => B;
+  /**
+   * 入口轻量原始请求校验（在路由与缓存评估之前执行；抛 AdapterError → 400）。
+   * 配合 deferToInternal 使用：例如 /v1/responses 入口统一执行 D7 无状态红线校验
+   * （assertStatelessResponsesBody），确保 verbatim/convert/404 全路径一致 400。
+   */
+  validateRawBody?: (body: B) => void;
+  /**
+   * 延迟执行 toInternal 与 max_tokens clamp：仅当候选实际走 convert 路径时才惰性求值并缓存。
+   * 仅对 /v1/responses 开启（避免 Codex 新 item 类型在入口误杀原生 Responses verbatim 上游）；
+   * 缺省 false（chat / anthropic 入口行为逐字节不变）。
+   */
+  deferToInternal?: boolean;
   /** 非流式出站协议转换（在 adapter.transformResponse 正向转换之后执行）；默认恒等。 */
   transformResponse?: (data: unknown, c: Context<AppEnv>) => unknown;
   /** 流式出站协议转换（字节级；R2.4 起仅 anthropic 上游 corner 路径使用，默认恒等）。
@@ -360,6 +372,8 @@ export function proxyRouteWithOptions(
           : options;
       const {
         toInternal,
+        validateRawBody,
+        deferToInternal = false,
         transformResponse,
         transformStream,
         streamConsumer,
@@ -368,8 +382,20 @@ export function proxyRouteWithOptions(
         inboundFace,
       } = eff;
       const rawBody = c.req.valid("json") as Record<string, unknown>;
-      // 入站协议 → 内部 OpenAI Chat 形态（P1；缓存键仍以原始入站 body 为准，协议隔离由 cachePrefix 负责）
-      const body = toInternal ? toInternal(rawBody) : rawBody;
+      if (validateRawBody !== undefined) {
+        try {
+          validateRawBody(rawBody);
+        } catch (error) {
+          if (error instanceof AdapterError) {
+            return c.json({ error: { message: error.message } }, 400);
+          }
+          throw error;
+        }
+      }
+      // 入站协议 → 内部 OpenAI Chat 形态（P1；缓存键仍以原始入站 body 为准，协议隔离由 cachePrefix 负责）。
+      // deferToInternal=true（仅 /v1/responses）时跳过入口转换，延迟至命中 convert 候选再惰性执行，
+      // 避免 Codex 新 item 类型在到达原生 Responses verbatim 上游前被 400 误杀。
+      const body = !deferToInternal && toInternal ? toInternal(rawBody) : rawBody;
       const model = typeof body["model"] === "string" ? body["model"] : "";
       // 计费/记录/缓存统一使用剥离 `[1m]` 后缀的模型名（PRD R1.3）；上游名保留后缀由适配器负责
       const billingModel = strip1mSuffix(model);
@@ -479,97 +505,98 @@ export function proxyRouteWithOptions(
       const multiCandidate = candidates.length > 1;
 
       // 09-01-stg-glm-ccswitch-fix + U6 + O3c（09-11-kv-ops-optimization）：模型级 max_tokens
-      // 上限（models.max_output_tokens，NULL ≡ 不限）。O3c 常量权威 + 慢路径（design.md §3.1）：
-      //   快路径：常量已知且（索求 ≤ 常量 或 省略或 不限）→ 直接用常量做 cap，0 KV / 0 D1。
-      //     省略场景 clampMaxTokens 按常量注入 max_tokens（U6 兜底，防 adapter 缺省注入
-      //     超 cap 的事故形态复活）—— 常量不仅是跳过条件，也是执行值。
-      //   慢路径：索求 > 常量 或 不在常量 → KV（cacheTtl:60）→ miss → D1 权威 → waitUntil 写回。
-      //   契约（2026-09-16 用户裁决）：cap 升调即时生效（索求超常量者走慢路径见 D1 新值）；
-      //     cap 降调对「索求 ≤ 常量」客户端需重新生成常量 + 部署（慢路径客户端即时生效）。
-      //   **慢路径查询失败 → 拒绝**（fail-closed——不知道 cap 就放行会让 09-01 事故形态复活；
-      //   D1 抖动瞬时，请求可重试）。KV 读失败 → 降级 D1（KV 抖动不 fail-closed）。
-      // clamp 在 buildRequest 前统一执行（全部 adapter/协议生效，含 Responses 的
-      // max_completion_tokens 与 anthropic 转换后的 max_tokens）。
-      // 档位化（09-16）：cap = BASE × MULT × 档位（env [vars] 烘焙；缺省 8192 × 2）
-      const constCapLookup = modelCapFor(
-        billingModel,
-        parsePositiveInt(ENV.MODELCAP_BASE_TOKENS, DEFAULT_MODELCAP_BASE_TOKENS),
-        parsePositiveInt(ENV.MODELCAP_MULTIPLIER, DEFAULT_MODELCAP_MULTIPLIER),
-      );
-      const constCapKnown = constCapLookup.known;
-      const constCap = constCapLookup.cap;
-      const requestedMax = maxRequestedTokens(internalReq.body);
-      const fastPath =
-        constCapKnown &&
-        (constCap === null || requestedMax === undefined || requestedMax <= constCap);
+      // 上限（models.max_output_tokens，NULL ≡ 不限）。抽为内部辅助函数以便 deferToInternal
+      // 在首次命中 convert 候选时惰性执行（非 deferToInternal 入口仍立即执行，行为逐字节不变）。
+      const applyOutputCapToInternalBody = async (): Promise<Response | null> => {
+        const constCapLookup = modelCapFor(
+          billingModel,
+          parsePositiveInt(ENV.MODELCAP_BASE_TOKENS, DEFAULT_MODELCAP_BASE_TOKENS),
+          parsePositiveInt(ENV.MODELCAP_MULTIPLIER, DEFAULT_MODELCAP_MULTIPLIER),
+        );
+        const constCapKnown = constCapLookup.known;
+        const constCap = constCapLookup.cap;
+        const requestedMax = maxRequestedTokens(internalReq.body);
+        const fastPath =
+          constCapKnown &&
+          (constCap === null || requestedMax === undefined || requestedMax <= constCap);
 
-      let maxOutputTokens: number | undefined;
-      if (fastPath) {
-        // 快路径：常量即 cap（clampMaxTokens 对「≤ cap / 省略 / cap 无效」均正确）
-        maxOutputTokens = constCap ?? undefined;
-      } else {
-        try {
-          const capCacheKey = `modelcap:${billingModel}`;
-          let cachedCap: string | null = null;
+        let maxOutputTokens: number | undefined;
+        if (fastPath) {
+          // 快路径：常量即 cap（clampMaxTokens 对「≤ cap / 省略 / cap 无效」均正确）
+          maxOutputTokens = constCap ?? undefined;
+        } else {
           try {
-            cachedCap = await CACHE_KV.get(capCacheKey, {
-              cacheTtl: MODEL_CAP_CACHE_TTL_SECONDS,
-            });
-          } catch {
-            // KV 抖动 → 降级 D1（缓存只是加速层，D1 是权威）
-          }
-          if (cachedCap !== null) {
-            maxOutputTokens = cachedCap === "null" ? undefined : Number(cachedCap);
-            if (cachedCap !== "null" && !Number.isFinite(maxOutputTokens)) {
-              // 损坏值（非我方写入格式）→ 按 miss 处理：走 D1 覆盖
-              cachedCap = null;
+            const capCacheKey = `modelcap:${billingModel}`;
+            let cachedCap: string | null = null;
+            try {
+              cachedCap = await CACHE_KV.get(capCacheKey, {
+                cacheTtl: MODEL_CAP_CACHE_TTL_SECONDS,
+              });
+            } catch {
+              // KV 抖动 → 降级 D1（缓存只是加速层，D1 是权威）
             }
-          }
-          if (cachedCap === null) {
-            const modelRow = await db
-              .select({ cap: models.maxOutputTokens })
-              .from(models)
-              .where(eq(models.model, billingModel))
-              .limit(1);
-            const cap = modelRow[0]?.cap ?? null;
-            maxOutputTokens = cap ?? undefined;
-            // 写回缓存（含 null=不限，避免每请求确认"不限"）；失败仅影响加速层
-            executionCtx.waitUntil(
-              CACHE_KV.put(capCacheKey, cap === null ? "null" : String(cap), {
-                expirationTtl: MODEL_CAP_CACHE_TTL_SECONDS,
-              }).catch(() => {}),
+            if (cachedCap !== null) {
+              maxOutputTokens = cachedCap === "null" ? undefined : Number(cachedCap);
+              if (cachedCap !== "null" && !Number.isFinite(maxOutputTokens)) {
+                // 损坏值（非我方写入格式）→ 按 miss 处理：走 D1 覆盖
+                cachedCap = null;
+              }
+            }
+            if (cachedCap === null) {
+              const modelRow = await db
+                .select({ cap: models.maxOutputTokens })
+                .from(models)
+                .where(eq(models.model, billingModel))
+                .limit(1);
+              const cap = modelRow[0]?.cap ?? null;
+              maxOutputTokens = cap ?? undefined;
+              // 写回缓存（含 null=不限，避免每请求确认"不限"）；失败仅影响加速层
+              executionCtx.waitUntil(
+                CACHE_KV.put(capCacheKey, cap === null ? "null" : String(cap), {
+                  expirationTtl: MODEL_CAP_CACHE_TTL_SECONDS,
+                }).catch(() => {}),
+              );
+            }
+          } catch (error) {
+            logger.error("model_cap_query_failed", {
+              model: billingModel,
+              error: error instanceof Error ? error.message : String(error),
+            });
+            const capFailLog: RequestLogRecord = {
+              requestId,
+              userId: auth.user.id,
+              keyId: auth.key.id,
+              providerId: null,
+              model: billingModel,
+              status: "error",
+              latencyMs: Date.now() - startTime,
+            };
+            await recordRequestLog(db, capFailLog);
+            return c.json(
+              { error: { message: "Model configuration temporarily unavailable. Please retry." } },
+              500,
             );
           }
-        } catch (error) {
-          logger.error("model_cap_query_failed", {
-            model: billingModel,
-            error: error instanceof Error ? error.message : String(error),
-          });
-          const capFailLog: RequestLogRecord = {
-            requestId,
-            userId: auth.user.id,
-            keyId: auth.key.id,
-            providerId: null,
-            model: billingModel,
-            status: "error",
-            latencyMs: Date.now() - startTime,
-          };
-          await recordRequestLog(db, capFailLog);
-          return c.json(
-            { error: { message: "Model configuration temporarily unavailable. Please retry." } },
-            500,
-          );
         }
-      }
-      if (maxOutputTokens !== undefined) {
-        const clamped = clampMaxTokens(internalReq.body, maxOutputTokens);
-        if (clamped.clamped || clamped.defaulted) {
-          logger.warn(clamped.clamped ? "max_tokens_clamped" : "max_tokens_defaulted", {
-            model: billingModel,
-            ...(clamped.from !== undefined ? { from: clamped.from } : {}),
-            to: clamped.to,
-          });
-          internalReq.body = clamped.body;
+        if (maxOutputTokens !== undefined) {
+          const clamped = clampMaxTokens(internalReq.body, maxOutputTokens);
+          if (clamped.clamped || clamped.defaulted) {
+            logger.warn(clamped.clamped ? "max_tokens_clamped" : "max_tokens_defaulted", {
+              model: billingModel,
+              ...(clamped.from !== undefined ? { from: clamped.from } : {}),
+              to: clamped.to,
+            });
+            internalReq.body = clamped.body;
+          }
+        }
+        return null;
+      };
+
+      let convertPrepared = !deferToInternal;
+      if (!deferToInternal) {
+        const capErrResp = await applyOutputCapToInternalBody();
+        if (capErrResp !== null) {
+          return capErrResp;
         }
       }
 
@@ -799,6 +826,16 @@ export function proxyRouteWithOptions(
         };
         let upstreamReq: UpstreamRequest;
         try {
+          if (!useVerbatim && !convertPrepared) {
+            if (toInternal !== undefined) {
+              internalReq.body = toInternal(rawBody);
+            }
+            const capErrResp = await applyOutputCapToInternalBody();
+            if (capErrResp !== null) {
+              return capErrResp;
+            }
+            convertPrepared = true;
+          }
           // D2 分派（批次 3）：verbatim ⇒ 开集体 + 7 项注入（verbatimRequest，URL = 该面端点）；
           // convert ⇒ adapter.buildRequest 现路径逐字节不变（design §4.2）。
           upstreamReq = useVerbatim
