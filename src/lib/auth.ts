@@ -215,8 +215,17 @@ export function createAuth(env: Env, db: Db) {
               await sendMail(env, logger, { to: user.email, ...verificationEmail(url) });
             },
             // 完成验证 → 发放验证赠金（fail-open：赠金异常不影响验证结果）
+            // 同时重判 ADMIN_EMAILS 自动提权：邮箱验证完成后即时生效，无需等下次登录。
             afterEmailVerification: async (user) => {
-              await grantEmailVerifyBonus(env, db, logger, Number(user.id));
+              const userId = Number(user.id);
+              await grantEmailVerifyBonus(env, db, logger, userId);
+              if (Number.isInteger(userId) && userId > 0 && typeof user.email === "string" && user.email !== "") {
+                await promoteAdminIfListed(env, db, {
+                  id: userId,
+                  email: user.email,
+                  emailVerified: true,
+                });
+              }
             },
           },
         }
@@ -315,7 +324,11 @@ export function createAuth(env: Env, db: Db) {
             const userId = Number(user.id);
             const email = typeof user.email === "string" ? user.email : "";
             if (Number.isInteger(userId) && userId > 0 && email !== "") {
-              await promoteAdminIfListed(env, db, { id: userId, email });
+              await promoteAdminIfListed(env, db, {
+                id: userId,
+                email,
+                emailVerified: user.emailVerified === true,
+              });
             }
             // 命名空间（11-18-tokimeki-master-token）：建号即分配，失败不阻断注册
             //（存量用户另有懒回填，见 src/lib/namespace.ts）。
@@ -379,7 +392,7 @@ export function createAuth(env: Env, db: Db) {
             try {
               const user = await db.query.users.findFirst({
                 where: eq(schema.users.id, userId),
-                columns: { id: true, email: true },
+                columns: { id: true, email: true, emailVerified: true },
               });
               if (user) {
                 await promoteAdminIfListed(env, db, user);
@@ -416,20 +429,20 @@ export type AuthInstance = ReturnType<typeof createAuth>;
  * 不检查 EMAIL_ACCOUNT_ADMIN_PROMOTION_ENABLED：那个开关只约束人工提升动作
  *（PATCH /api/users/:id 的写边界），本函数由部署方维护的名单直接授权。
  *
- * 🔴 已知边界（11-08 code check MEDIUM，未在本轮修改）：本判据只比邮箱字符串，不要求
- * emailVerified。`changeEmail` 在 `updateEmailWithoutVerification: true` 下会把**未验证**的
- * 新地址立即写库，再触发一次登录即可被自动提权。手机门禁后门（src/middleware/auth.ts）
- * 已要求 emailVerified；本处未收紧是因为 `EMAIL_VERIFICATION_ENABLED=false` 的部署上邮箱
- * 密码账号可以长期 emailVerified=false，收紧会让合法管理员无法自动提权（11-06 行为变更）。
- * 待所有者决定：要么开启邮箱验证，要么在此处加 emailVerified 并接受该部署形态的回归。
+ * **必须同时要求 emailVerified === true**（P0 安全修复，2026-12-24）：
+ * `changeEmail` 在 `updateEmailWithoutVerification: true` 下会把**未验证**的新地址立即写库，
+ * 若只比邮箱字符串，任何已登录用户都能把邮箱改成名单地址并在下次登录时提权为 admin。
+ * 本判据与手机门禁后门（src/middleware/auth.ts）保持同一安全边界。
+ * GitHub OAuth 已验证邮箱在建号时即带 `emailVerified=true`；邮箱/密码账号在完成
+ * 邮箱验证后由 `afterEmailVerification`（及后续登录）自动提权。
  */
 async function promoteAdminIfListed(
   env: Env,
   db: Db,
-  user: { id: number; email: string },
+  user: { id: number; email: string; emailVerified: boolean },
 ): Promise<void> {
   try {
-    if (!isAdminEmail(env.ADMIN_EMAILS, user.email)) {
+    if (user.emailVerified !== true || !isAdminEmail(env.ADMIN_EMAILS, user.email)) {
       return;
     }
     const updated = await db

@@ -581,6 +581,38 @@ function transformResponse(body: unknown): unknown {
   return result;
 }
 
+/**
+ * 将 Anthropic Messages API 的三段**互不相交**输入计数归一为 OpenAI-inclusive 的 TokenUsage：
+ *   - `input_tokens`：未命中缓存且未写缓存的输入 token
+ *   - `cache_creation_input_tokens`：缓存写入 token（本网关五列价表无单独写缓存列，计入未缓存输入按普通价收，避免误按 0.1x 缓存读价少收）
+ *   - `cache_read_input_tokens`：缓存命中读取 token（按 `inputPriceCached` 计费）
+ *
+ * 归一后 `promptTokens = input_tokens + cache_creation + cache_read`、`cachedTokens = cache_read`，
+ * 与 `calcCost`（`uncachedInput = promptTokens - cached`）完全对齐，避免 `cache_read > input_tokens` 时
+ * `uncachedInput` 被钳制为 0 而漏收全部缓存/未缓存输入费用。
+ */
+export function normalizeAnthropicInputTokens(
+  inputTokens: number,
+  cacheReadRaw: unknown,
+  cacheCreationRaw: unknown,
+): { promptTokens: number; cachedTokens?: number } {
+  const uncached = Number.isFinite(inputTokens) && inputTokens > 0 ? inputTokens : 0;
+  const cacheRead =
+    typeof cacheReadRaw === "number" && Number.isFinite(cacheReadRaw) && cacheReadRaw > 0
+      ? cacheReadRaw
+      : 0;
+  const cacheCreation =
+    typeof cacheCreationRaw === "number" &&
+    Number.isFinite(cacheCreationRaw) &&
+    cacheCreationRaw > 0
+      ? cacheCreationRaw
+      : 0;
+  return {
+    promptTokens: uncached + cacheCreation + cacheRead,
+    ...(cacheRead > 0 ? { cachedTokens: cacheRead } : {}),
+  };
+}
+
 // ============ 流式转换（Anthropic SSE → OpenAI chunk SSE） ============
 
 /**
@@ -652,12 +684,13 @@ export function createStreamToOpenAITransform(): SseFrameTransform {
           const u = usage as JsonObject;
           const input = u["input_tokens"];
           if (typeof input === "number") {
-            promptTokens = input;
-          }
-          // 缓存命中输入（流式在 message_start 上报 cache_read；写入量 cache_creation 留在输入内按普通计）
-          const cached = u["cache_read_input_tokens"];
-          if (typeof cached === "number") {
-            cachedTokens = cached;
+            const normalized = normalizeAnthropicInputTokens(
+              input,
+              u["cache_read_input_tokens"],
+              u["cache_creation_input_tokens"],
+            );
+            promptTokens = normalized.promptTokens;
+            cachedTokens = normalized.cachedTokens ?? null;
           }
         }
       }
@@ -836,15 +869,15 @@ export const anthropicAdapter: ProviderAdapter = {
     if (typeof prompt !== "number" || typeof completion !== "number") {
       return null;
     }
-    // 缓存命中输入（cache_read）；cache_creation（缓存写入）留在 input_tokens 内按普通输入计费。
-    const cachedRead = u["cache_read_input_tokens"];
+    const normalized = normalizeAnthropicInputTokens(
+      prompt,
+      u["cache_read_input_tokens"],
+      u["cache_creation_input_tokens"],
+    );
     return {
-      promptTokens: prompt,
+      promptTokens: normalized.promptTokens,
       completionTokens: completion,
-      cachedTokens:
-        typeof cachedRead === "number" && Number.isFinite(cachedRead) && cachedRead > 0
-          ? cachedRead
-          : undefined,
+      cachedTokens: normalized.cachedTokens,
     };
   },
 

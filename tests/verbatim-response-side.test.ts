@@ -446,6 +446,55 @@ describe("边界 B：verbatim 上游 200 但体不可用 ⇒ 502 + 错误行 + �
     expect((await logsFor(keyId)).map((r) => r.status)).toEqual(["error"]);
     expect(billing.sent).toHaveLength(0);
   });
+
+  it("P2 回归（convert 路径）：readJsonBodyWithIdleTimeout 合法 JSON 前缀后停顿超时 → 502（不静默返回 200）", async () => {
+    const model = uniqueModel("bb-convert-idle");
+    const providerId = await setupProvider("v4r-bb-conv", model, {
+      type: "openai",
+      baseUrl: "http://v4r-bb-conv.test/v1",
+    });
+    const userId = await setupUser(`v4r-bb-conv-${modelSeq}@test.dev`, 10);
+    const { keyId, plaintext } = await setupKey(userId);
+    await setupPrice(model, INPUT_PRICE, INPUT_PRICE, INPUT_PRICE / 4, OUTPUT_PRICE, OUTPUT_PRICE);
+    await createDb(env)
+      .update(providers)
+      .set({ upstreamTimeoutMs: 150 })
+      .where(eq(providers.id, providerId));
+
+    // 发送合法 JSON 对象后不关闭流：若缺 idleTimedOut 守卫，reader.cancel() 令 read() 返回 done
+    // 后 JSON.parse("{}") 会静默成功并回 200；加守卫后必抛 Upstream body idle timeout → 502。
+    const encoder = new TextEncoder();
+    stubUpstreamFetch(() => {
+      const stalled = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode('{"id":"chatcmpl-stalled","choices":[]}'));
+        },
+      });
+      return new Response(stalled, {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const billing = captureBillingQueue();
+    let res: Response;
+    try {
+      res = await selfFetch("http://localhost/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${plaintext}` },
+        body: JSON.stringify({ model, messages: [{ role: "user", content: "hi" }] }),
+      });
+      await settleWindow();
+    } finally {
+      billing.restore();
+    }
+    expect(res.status).toBe(502);
+    expect(((await res.json()) as { error: { message: string } }).error.message).toBe(
+      "Upstream returned a non-JSON response",
+    );
+    expect((await logsFor(keyId)).map((r) => r.status)).toEqual(["error"]);
+    expect(billing.sent).toHaveLength(0);
+  });
 });
 
 // ============ ③ AC7：verbatim 错误体逐字（design §5.2） ============

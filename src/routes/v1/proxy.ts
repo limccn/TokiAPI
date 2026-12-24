@@ -124,8 +124,10 @@ async function readJsonBodyWithIdleTimeout(
   const reader = resp.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+  let idleTimedOut = false;
   for (;;) {
     const timer = setTimeout(() => {
+      idleTimedOut = true;
       void reader.cancel(new Error("idle timeout")).catch(() => {});
     }, timeoutMs);
     let result: ReadableStreamReadResult<Uint8Array>;
@@ -133,6 +135,9 @@ async function readJsonBodyWithIdleTimeout(
       result = await reader.read();
     } finally {
       clearTimeout(timer);
+    }
+    if (idleTimedOut) {
+      throw new Error("Upstream body idle timeout");
     }
     if (result.done) {
       break;

@@ -11,20 +11,13 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-// stg 模式（E2E_STG=1，**遗留 / 已随 stg 脚手架拆除失效**）：BASE 指 stg 管理面、API_BASE 指
-// stg 公开 API 面；D1 用 --remote --env staging —— stg 配置段已不存在（wrangler.toml 已删、
-// wrangler.prod.jsonc 无 [env]），此模式会 fail-fast 而非误打生产；保留仅为历史调用记忆，
-// 退役 runbook 见 .trellis/spec/governance/stg-retirement.md
-const STG = process.env.E2E_STG === "1";
-const BASE = STG ? "https://stg-platform.lmlh.net" : (process.env.BASE_URL ?? "http://localhost:5173");
-// 公开 API 面（/v1、/anthropic）走独立域；本地模式下分流关闭（环回例外）⇒ 两者同域。
-const API_BASE = STG ? "https://stg-api.lmlh.net" : BASE;
+// 本地 E2E 模式（staging 与 *.lmlh.net 已彻底退役，不再支持 E2E_STG=1）。
+const BASE = process.env.BASE_URL ?? "http://localhost:5173";
+const API_BASE = BASE;
 const target = (p) => (/^\/(v1|anthropic)(\/|$)/.test(p) ? API_BASE : BASE);
 const MOCK_BASE = process.env.MOCK_URL ?? "http://127.0.0.1:8788";
-const DB = STG ? "cf-ai-gateway-db-staging" : "cf-ai-gateway-db";
-const D1_ARGS = STG
-  ? ["--remote", "--env", "staging", "--config", "wrangler.toml"]
-  : ["--local"];
+const DB = "cf-ai-gateway-db";
+const D1_ARGS = ["--local"];
 const INVITE_ADMIN = "CODXVERIFY";
 const ADMIN_EMAIL = "codex-lite-admin@example.com";
 const PASSWORD = "testpass123";

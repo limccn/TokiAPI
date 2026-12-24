@@ -106,15 +106,15 @@ describe("parseEmailAllowlist（逗号分隔 → 归一化名单）", () => {
   });
 
   it("trim + 小写归一（大小写不敏感比对的前提）", () => {
-    expect(parseEmailAllowlist(" Dev@LMLH.net , Ops@lmlh.net ")).toEqual([
-      "dev@lmlh.net",
-      "ops@lmlh.net",
+    expect(parseEmailAllowlist(" Dev@EXAMPLE.com , Ops@example.com ")).toEqual([
+      "dev@example.com",
+      "ops@example.com",
     ]);
   });
 
   it("空项被剔除，单元素名单仍成立", () => {
-    expect(parseEmailAllowlist("dev@lmlh.net,")).toEqual(["dev@lmlh.net"]);
-    expect(parseEmailAllowlist(",dev@lmlh.net,,")).toEqual(["dev@lmlh.net"]);
+    expect(parseEmailAllowlist("dev@example.com,")).toEqual(["dev@example.com"]);
+    expect(parseEmailAllowlist(",dev@example.com,,")).toEqual(["dev@example.com"]);
   });
 });
 
@@ -170,7 +170,7 @@ describe("sendMail：短路分支（不抛错、零出站）", () => {
 
     await expect(
       sendMail(
-        { RESEND_API_KEY: "re_test", EMAIL_ALLOWED_RECIPIENTS: "dev@lmlh.net,ops@lmlh.net" },
+        { RESEND_API_KEY: "re_test", EMAIL_ALLOWED_RECIPIENTS: "dev@example.com,ops@example.com" },
         logger,
         MAIL,
       ),
@@ -185,7 +185,7 @@ describe("sendMail：短路分支（不抛错、零出站）", () => {
     const { logger } = capturingLogger();
 
     await sendMail(
-      { RESEND_API_KEY: "re_test", EMAIL_ALLOWED_RECIPIENTS: " USER@EXAMPLE.COM , dev@lmlh.net" },
+      { RESEND_API_KEY: "re_test", EMAIL_ALLOWED_RECIPIENTS: " USER@EXAMPLE.COM , dev@example.com" },
       logger,
       MAIL,
     );
