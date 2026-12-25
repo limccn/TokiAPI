@@ -41,6 +41,8 @@ export function writeSkipCookie(enabled: boolean): void {
 export interface HostOptions {
   readonly passcode?: string;
   readonly windowSize?: string;
+  readonly allowSpawn?: boolean;
+  readonly tokiapiOrigin?: string;
 }
 
 export interface HostResult {
@@ -90,7 +92,7 @@ export function CopyButton({ value, iconOnly = false }: { value: string; iconOnl
 /** Session-details quote row: fixed label / wrapping value / fixed Copy. */
 export function CopyRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex min-w-0 items-center gap-2.5 rounded-r-md border-l-[3px] border-border bg-muted/60 px-3 py-1.5">
+    <div className="flex min-w-0 items-center gap-2.5 rounded-md border border-border/80 bg-background/60 px-3 py-1.5">
       <span className="w-16 shrink-0 text-[11px] text-muted-foreground">{label}</span>
       <code className="min-w-0 flex-1 break-all font-mono text-xs [overflow-wrap:anywhere]">
         {value}
@@ -194,7 +196,7 @@ export function OptionSection({
   trailing?: React.ReactNode;
 }) {
   return (
-    <details className="group rounded-lg border">
+    <details className="group rounded-lg border border-border/80 bg-background/50">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 text-sm font-medium [&::-webkit-details-marker]:hidden">
         <ChevronDown
           aria-hidden="true"
@@ -204,7 +206,7 @@ export function OptionSection({
         <span className="flex-1" />
         {trailing}
       </summary>
-      <div className="space-y-3 border-t px-3 py-3">{children}</div>
+      <div className="space-y-3 border-t border-border/80 px-3 py-3">{children}</div>
     </details>
   );
 }

@@ -53,5 +53,6 @@ export async function attachHandler(c: Context<AppEnv>): Promise<Response> {
     session: invite.session,
     mode: invite.mode === "listener" ? "listener" : "viewer",
     passcodeRequired: invite.passcodeRequired,
+    expiresAt: invite.expiresAt.toISOString(),
   });
 }

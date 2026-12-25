@@ -67,3 +67,23 @@ export function rememberPasscode(code: string, value: string): void {
 export function forgetPasscodeValue(code: string): void {
   remove(`${VALUE_PREFIX}${code}`);
 }
+
+/** Wipe all remembered passcodes and flags from tab sessionStorage (e.g. Clear Local). */
+export function clearAllRememberedPasscodes(): void {
+  const store = storage();
+  if (store === null) return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < store.length; i += 1) {
+      const key = store.key(i);
+      if (key !== null && (key.startsWith(VALUE_PREFIX) || key.startsWith(NEEDED_PREFIX))) {
+        keys.push(key);
+      }
+    }
+    for (const key of keys) {
+      store.removeItem(key);
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
+}
