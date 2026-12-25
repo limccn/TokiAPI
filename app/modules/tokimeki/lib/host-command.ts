@@ -43,6 +43,10 @@ export interface HostCommandInput {
   readonly windowTui?: string;
   /** Optional session passcode (TOKIMEKI_PASSCODE, not the session token). */
   readonly passcode?: string;
+  /** Opt-in remote child-shell spawning (`TOKIMEKI_ALLOW_SPAWN=1`); default false. */
+  readonly allowSpawn?: boolean;
+  /** TokiAPI provider origin for child invite creation when `allowSpawn` is enabled. */
+  readonly tokiapiOrigin?: string;
   /** `env` (default) writes separate TOKIMEKI_* variables; `config` uses TOKIMEKI_CONFIG. */
   readonly mode?: HostCommandMode;
 }
@@ -89,6 +93,12 @@ function hostEntries(input: HostCommandInput): Array<readonly [string, string]> 
   }
   if (input.windowTui !== undefined && input.windowTui.length > 0) {
     entries.push(["TOKIMEKI_WINDOW_TUI", safe("windowTui", input.windowTui)]);
+  }
+  if (input.allowSpawn === true) {
+    entries.push(["TOKIMEKI_ALLOW_SPAWN", "1"]);
+    if (input.tokiapiOrigin !== undefined && input.tokiapiOrigin.length > 0) {
+      entries.push(["TOKIMEKI_TOKIAPI_ORIGIN", safe("tokiapiOrigin", input.tokiapiOrigin)]);
+    }
   }
   return entries;
 }
@@ -142,6 +152,12 @@ export function buildHostConfigEnvelope(input: HostConfigInput): string {
   }
   if (input.windowTui !== undefined && input.windowTui.length > 0) {
     envelope.windowTui = safe("windowTui", input.windowTui);
+  }
+  if (input.allowSpawn === true) {
+    envelope.allowSpawn = true;
+    if (input.tokiapiOrigin !== undefined && input.tokiapiOrigin.length > 0) {
+      envelope.tokiapiOrigin = safe("tokiapiOrigin", input.tokiapiOrigin);
+    }
   }
   return JSON.stringify(envelope);
 }

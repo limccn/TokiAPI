@@ -103,3 +103,135 @@ export function applyModifiersToInput(data: string, modifiers: ModifierState): s
   if (modifiers.alt) char = "\x1b" + char;
   return char;
 }
+
+export interface AgentQuickAction {
+  readonly id: string;
+  readonly label: string;
+  readonly title: string;
+  /** Raw byte/text sequence sent to the PTY. */
+  readonly sequence: string;
+  /** Readable representation for mock terminal echo. */
+  readonly mockCommand: string;
+  readonly tone?: "default" | "accent" | "danger" | "confirm";
+}
+
+export interface AgentSlashCommand {
+  readonly id: string;
+  readonly command: string;
+  readonly hint: string;
+}
+
+/**
+ * High-frequency 1-tap shortcuts tailored for Agent CLIs (Claude Code, Codex CLI,
+ * Antigravity `agy`, Gemini CLI) on touch devices.
+ */
+export const AGENT_QUICK_ACTIONS: readonly AgentQuickAction[] = [
+  {
+    id: "shift-tab",
+    label: "⇧Tab",
+    title: "Cycle agent mode (Normal / Auto-Accept / Plan)",
+    sequence: "\x1b[Z",
+    mockCommand: "[Shift+Tab] cycle agent mode",
+    tone: "accent",
+  },
+  {
+    id: "ctrl-c",
+    label: "^C",
+    title: "Interrupt / stop agent generation (Ctrl+C)",
+    sequence: "\x03",
+    mockCommand: "^C",
+    tone: "danger",
+  },
+  {
+    id: "esc-esc",
+    label: "Esc²",
+    title: "Rewind / cancel nested prompt (Esc Esc)",
+    sequence: "\x1b\x1b",
+    mockCommand: "[Esc×2] rewind",
+    tone: "default",
+  },
+  {
+    id: "approve-1",
+    label: "1·Yes",
+    title: "Approve tool call option 1 (1 + Enter)",
+    sequence: "1\r",
+    mockCommand: "1",
+    tone: "confirm",
+  },
+  {
+    id: "approve-2",
+    label: "2·All",
+    title: "Approve & allow session option 2 (2 + Enter)",
+    sequence: "2\r",
+    mockCommand: "2",
+    tone: "confirm",
+  },
+  {
+    id: "yes",
+    label: "y↵",
+    title: "Confirm yes (y + Enter)",
+    sequence: "y\r",
+    mockCommand: "y",
+    tone: "confirm",
+  },
+  {
+    id: "no",
+    label: "n↵",
+    title: "Reject / decline (n + Enter)",
+    sequence: "n\r",
+    mockCommand: "n",
+    tone: "default",
+  },
+  {
+    id: "ctrl-o",
+    label: "^O",
+    title: "Toggle verbose transcript / thinking (Ctrl+O)",
+    sequence: "\x0f",
+    mockCommand: "[Ctrl+O] toggle transcript",
+    tone: "default",
+  },
+  {
+    id: "ctrl-r",
+    label: "^R",
+    title: "Reverse history search (Ctrl+R)",
+    sequence: "\x12",
+    mockCommand: "[Ctrl+R] search history",
+    tone: "default",
+  },
+  {
+    id: "newline",
+    label: "↵Ln",
+    title: "Insert newline without submitting (Alt+Enter)",
+    sequence: "\x1b\r",
+    mockCommand: "[Alt+Enter] newline",
+    tone: "default",
+  },
+  {
+    id: "mention",
+    label: "@",
+    title: "Insert @ file reference prefix",
+    sequence: "@",
+    mockCommand: "@",
+    tone: "accent",
+  },
+  {
+    id: "bash",
+    label: "!",
+    title: "Insert ! shell passthrough prefix",
+    sequence: "!",
+    mockCommand: "!",
+    tone: "accent",
+  },
+];
+
+/** Common slash commands across Antigravity (agy), Claude Code, and Codex CLI. */
+export const AGENT_SLASH_COMMANDS: readonly AgentSlashCommand[] = [
+  { id: "plan", command: "/plan", hint: "Plan mode" },
+  { id: "compact", command: "/compact", hint: "Compact context" },
+  { id: "clear", command: "/clear", hint: "Reset context" },
+  { id: "diff", command: "/diff", hint: "Review diff" },
+  { id: "status", command: "/status", hint: "Session status" },
+  { id: "model", command: "/model", hint: "Switch model" },
+  { id: "goal", command: "/goal", hint: "Autonomous goal" },
+  { id: "resume", command: "/resume", hint: "Resume session" },
+];

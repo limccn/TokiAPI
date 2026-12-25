@@ -14,12 +14,24 @@ import {
 import { flushSync } from "react-dom";
 import type { Terminal } from "@xterm/xterm";
 import {
+  AlertTriangle,
+  Clock,
+  Columns2,
+  Keyboard,
+  Lock,
   Maximize2,
   Minimize2,
   RotateCcw,
   SendHorizontal,
+  ShieldCheck,
+  Terminal as TerminalIcon,
 } from "lucide-react";
 import { useIsMobile, useMediaQuery } from "@/hooks/use-media-query";
+import {
+  buildWorkspaceImportUrl,
+  formatExpiryBadge,
+  writeWorkspaceHandoff,
+} from "../workbench/handoff";
 import {
   TokimekiViewerClient,
   type DisplayFixedSize,
@@ -47,6 +59,7 @@ interface AttachInfo {
   readonly session: string;
   readonly mode: ViewerMode;
   readonly passcodeRequired: boolean;
+  readonly expiresAt?: string;
 }
 
 type Phase = "connecting" | "passcode" | "live" | "invalid-link" | "error";
@@ -54,7 +67,7 @@ type Phase = "connecting" | "passcode" | "live" | "invalid-link" | "error";
 const MIN_PASSCODE_LENGTH = 6;
 const TEXT_ENCODER = new TextEncoder();
 const FLOAT_BUTTON_CLASS =
-  "flex size-11 items-center justify-center rounded-full border border-white/15 bg-black/40 text-white/80 backdrop-blur-sm active:bg-black/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400";
+  "flex size-10 items-center justify-center rounded-lg border border-border/90 bg-card/90 text-foreground/85 shadow-md active:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function codeFromHash(): string | null {
   const hash = window.location.hash;
@@ -93,10 +106,12 @@ export default function TerminalPage() {
   const [draft, setDraft] = useState("");
   const [modifiers, setModifiers] = useState<ModifierState>(NO_MODIFIERS);
   const [forcedLandscape, setForcedLandscape] = useState(false);
+  const [desktopKeypadOpen, setDesktopKeypadOpen] = useState(false);
   const isCoarsePointer = useMediaQuery("(pointer: coarse)");
   const isLandscapeDevice = useMediaQuery("(orientation: landscape)");
+  const isWideViewport = useMediaQuery("(min-width: 680px)");
   const isMobile = useIsMobile() || isCoarsePointer;
-  const landscape = isLandscapeDevice || forcedLandscape;
+  const landscape = (isLandscapeDevice || forcedLandscape) && isWideViewport;
 
   useEffect(() => {
     // Rotating the device is the real landscape state; drop any manual override.
@@ -197,7 +212,7 @@ export default function TerminalPage() {
         cursorBlink: true,
         fontSize: 14,
         fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
-        theme: { background: "#0b0d10", foreground: "#e6e6e6" },
+        theme: { background: "#070b12", foreground: "#e2e8f0", cursor: "#38bdf8" },
         scrollback: 5000,
         convertEol: false,
       });
@@ -296,6 +311,11 @@ export default function TerminalPage() {
         onSnapshot: (bytes) => {
           terminal.reset();
           terminal.write(bytes);
+        },
+        onAttachMeta: ({ expiresAt }) => {
+          if (expiresAt !== undefined) {
+            setAttachInfo((prev) => (prev === null ? prev : { ...prev, expiresAt }));
+          }
         },
         onDisplay: ({ fixed }) => {
           const previous = fixedRef.current;
@@ -401,6 +421,10 @@ export default function TerminalPage() {
     clientRef.current?.sendInput(
       TEXT_ENCODER.encode(encodeTerminalKey(id, modifiersRef.current)),
     );
+  };
+
+  const sendRawSequence = (sequence: string): void => {
+    clientRef.current?.sendInput(TEXT_ENCODER.encode(sequence));
   };
 
   const toggleMod = (id: ModifierId): void => {
@@ -539,17 +563,74 @@ export default function TerminalPage() {
     void begin(attachInfo, value);
   };
 
+  const handoffToWorkspace = (): void => {
+    if (code === null) return;
+    writeWorkspaceHandoff({
+      code,
+      ...(attachInfo !== null
+        ? {
+            session: attachInfo.session,
+            mode: attachInfo.mode,
+            passcodeRequired: attachInfo.passcodeRequired,
+            ...(attachInfo.expiresAt !== undefined ? { expiresAt: attachInfo.expiresAt } : {}),
+          }
+        : {}),
+    });
+  };
+
+  const expiry = formatExpiryBadge(attachInfo?.expiresAt);
+
   if (phase === "invalid-link") {
     return (
-      <main className="flex min-h-[100dvh] items-center justify-center bg-[#0b0d10] p-6 text-center text-neutral-200">
-        <div className="max-w-md space-y-3">
-          <h1 className="text-lg font-semibold">This link is invalid or has expired</h1>
-          <p className="text-sm text-neutral-400">
-            Ask the host to create a new share link. Links are shown only once.
-          </p>
-          <a className="text-sm underline underline-offset-4" href="/">
-            Back to TokiAPI
+      <main className="flex min-h-[100dvh] flex-col bg-background text-foreground">
+        <header className="flex h-11 shrink-0 items-center justify-between border-b border-border bg-[hsl(222_47%_7%)] px-3">
+          <a
+            href="/tokimeki"
+            className="flex items-center gap-2 text-sm font-semibold tracking-tight text-foreground hover:text-primary"
+          >
+            <span className="flex size-6 items-center justify-center rounded-md bg-brand/15 text-brand">
+              <TerminalIcon className="size-3.5" aria-hidden="true" />
+            </span>
+            <span>Tokimeki</span>
           </a>
+          <a
+            href="/tokimeki"
+            aria-label="Workspace"
+            title="Workspace"
+            className="inline-flex size-8 items-center justify-center rounded-md border border-border bg-card text-foreground hover:bg-muted"
+          >
+            <Columns2 className="size-3.5" aria-hidden="true" />
+          </a>
+        </header>
+        <div className="flex flex-1 items-center justify-center p-6">
+          <div className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-6 text-center shadow-xl">
+            <div className="mx-auto flex size-10 items-center justify-center rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-400">
+              <AlertTriangle className="size-5" aria-hidden="true" />
+            </div>
+            <div className="space-y-1.5">
+              <h1 className="text-base font-semibold text-foreground">
+                This link is invalid or has expired
+              </h1>
+              <p className="text-sm text-muted-foreground">
+                Ask the host to create a new share link. Links are shown only once.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <a
+                className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                href="/tokimeki"
+              >
+                <Columns2 className="size-3.5" aria-hidden="true" />
+                Open Workspace
+              </a>
+              <a
+                className="inline-flex h-9 items-center rounded-md px-3 text-xs text-muted-foreground hover:text-foreground"
+                href="/"
+              >
+                Back to TokiAPI
+              </a>
+            </div>
+          </div>
         </div>
       </main>
     );
@@ -557,63 +638,173 @@ export default function TerminalPage() {
 
   if (phase === "passcode") {
     return (
-      <main className="flex min-h-[100dvh] items-center justify-center bg-[#0b0d10] p-6 text-neutral-200">
-        <form
-          onSubmit={submitPasscode}
-          className="w-full max-w-sm space-y-4 rounded-lg border border-neutral-800 bg-neutral-950 p-5"
-        >
-          <h1 className="text-lg font-semibold">Session passcode required</h1>
-          <p className="text-sm text-neutral-400">
-            {attachInfo === null ? "Loading…" : `Session ${attachInfo.session}`}
-          </p>
-          {passcodeError === null ? null : (
-            <p role="alert" className="text-sm text-red-400">
-              {passcodeError}
-            </p>
-          )}
-          {/* Keep this at >=16px (text-base): iOS WebKit auto-zooms the visual
-              viewport when a focused field computes below 16px, and the zoom
-              survives blur/submit — the following live view would stay clipped. */}
-          <input
-            type="password"
-            autoComplete="off"
-            aria-label="Session passcode"
-            value={passcode}
-            onChange={(event) => setPasscode(event.target.value)}
-            className="w-full rounded-md border border-neutral-700 bg-neutral-900 px-3 py-2 text-base outline-none focus:border-neutral-500"
-            placeholder="Passcode"
-          />
-          <p className="text-xs text-neutral-500">
-            Remembered for this tab, so a refresh reconnects without asking again.
-          </p>
-          <button
-            type="submit"
-            className="w-full rounded-md bg-neutral-100 px-3 py-2 text-sm font-medium text-neutral-900"
+      <main className="flex min-h-[100dvh] flex-col bg-background text-foreground">
+        <header className="flex h-11 shrink-0 items-center justify-between border-b border-border bg-[hsl(222_47%_7%)] px-3">
+          <a
+            href="/tokimeki"
+            className="flex items-center gap-2 text-sm font-semibold tracking-tight text-foreground hover:text-primary"
           >
-            Connect
-          </button>
-        </form>
+            <span className="flex size-6 items-center justify-center rounded-md bg-brand/15 text-brand">
+              <TerminalIcon className="size-3.5" aria-hidden="true" />
+            </span>
+            <span>Tokimeki</span>
+          </a>
+          {code === null ? null : (
+            <a
+              href={buildWorkspaceImportUrl(code)}
+              onClick={handoffToWorkspace}
+              aria-label="Open in Workspace"
+              title="Open in Workspace"
+              className="inline-flex size-8 items-center justify-center rounded-md border border-border bg-card text-foreground hover:bg-muted"
+            >
+              <Columns2 className="size-3.5" aria-hidden="true" />
+            </a>
+          )}
+        </header>
+        <div className="flex flex-1 items-center justify-center p-6">
+          <form
+            onSubmit={submitPasscode}
+            className="w-full max-w-sm space-y-4 rounded-xl border border-border bg-card p-6 shadow-xl"
+          >
+            <div className="flex items-center gap-2.5">
+              <span className="flex size-8 items-center justify-center rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-400">
+                <Lock className="size-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h1 className="text-base font-semibold text-foreground">
+                  Session passcode required
+                </h1>
+                <p className="truncate font-mono text-xs text-muted-foreground">
+                  {attachInfo === null ? "Loading…" : attachInfo.session}
+                </p>
+              </div>
+            </div>
+            {passcodeError === null ? null : (
+              <p
+                role="alert"
+                className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              >
+                {passcodeError}
+              </p>
+            )}
+            {/* Keep this at >=16px (text-base): iOS WebKit auto-zooms the visual
+                viewport when a focused field computes below 16px, and the zoom
+                survives blur/submit — the following live view would stay clipped. */}
+            <input
+              type="password"
+              autoComplete="off"
+              aria-label="Session passcode"
+              value={passcode}
+              onChange={(event) => setPasscode(event.target.value)}
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-base text-foreground outline-none placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-ring/40"
+              placeholder="Passcode"
+            />
+            <div className="flex items-start gap-2 rounded-lg border border-border/80 bg-background/60 px-3 py-2 text-xs text-muted-foreground">
+              <ShieldCheck className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
+              <span>
+                Remembered for this tab only, so a refresh reconnects without asking again and
+                never persists to TokiAPI.
+              </span>
+            </div>
+            <button
+              type="submit"
+              className="h-10 w-full rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Connect
+            </button>
+          </form>
+        </div>
       </main>
     );
   }
 
   const showOverlay = viewerState !== "live" || !hostOnline || phase === "error";
+  const showInteractiveKeypad =
+    attachInfo?.mode !== "listener" && (isMobile || desktopKeypadOpen);
 
   return (
-    <main className="relative flex h-[100dvh] flex-col overflow-hidden bg-[#0b0d10]">
-      <header className="flex shrink-0 items-center justify-between border-b border-neutral-800 px-4 py-2 text-xs text-neutral-400">
-        <span className="truncate font-mono">{attachInfo?.session ?? "tokimeki"}</span>
-        <span className="flex shrink-0 items-center gap-2">
-          {fixedSize === null ? null : (
-            <span className="font-mono text-neutral-500">
-              {fixedSize.cols}×{fixedSize.rows}
-            </span>
-          )}
-          <span>
+    <main className="relative flex h-[100dvh] flex-col overflow-hidden bg-[#070b12] text-foreground">
+      <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-[hsl(222_47%_7%)] px-3 text-xs text-muted-foreground">
+        <div className="flex min-w-0 items-center gap-2">
+          <a
+            href="/tokimeki"
+            aria-label="Tokimeki home"
+            className="flex size-6 shrink-0 items-center justify-center rounded-md bg-brand/15 text-brand hover:bg-brand/25"
+          >
+            <TerminalIcon className="size-3.5" aria-hidden="true" />
+          </a>
+          <span
+            className={`size-2 shrink-0 rounded-full ${
+              hostOnline && viewerState === "live"
+                ? "bg-emerald-400"
+                : hostOnline
+                  ? "bg-amber-400 animate-pulse"
+                  : "bg-slate-500"
+            }`}
+            aria-hidden="true"
+          />
+          <span className="truncate font-mono text-xs font-medium text-foreground">
+            {attachInfo?.session ?? "tokimeki"}
+          </span>
+          <span className="hidden shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground sm:inline-block">
             {attachInfo?.mode ?? "viewer"} ·{" "}
             {hostOnline ? (viewerState === "live" ? "live" : viewerState) : "host offline"}
           </span>
-        </span>
+          {expiry && (
+            <span
+              title={expiry.title}
+              className={`hidden shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] sm:inline-flex ${
+                expiry.expired
+                  ? "bg-rose-500/15 text-rose-400"
+                  : expiry.soon
+                    ? "bg-amber-500/15 text-amber-300"
+                    : "bg-muted text-muted-foreground"
+              }`}
+            >
+              <Clock className="size-3" aria-hidden="true" />
+              <span>{expiry.label}</span>
+            </span>
+          )}
+          <span className="sr-only sm:hidden">
+            {attachInfo?.mode ?? "viewer"} ·{" "}
+            {hostOnline ? (viewerState === "live" ? "live" : viewerState) : "host offline"}
+          </span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {fixedSize === null ? null : (
+            <span className="hidden rounded border border-border/80 bg-card px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground md:inline-block">
+              {fixedSize.cols}×{fixedSize.rows}
+            </span>
+          )}
+          {!isMobile && attachInfo?.mode !== "listener" && (
+            <button
+              type="button"
+              onClick={() => setDesktopKeypadOpen((v) => !v)}
+              aria-pressed={desktopKeypadOpen}
+              aria-label="Toggle Agent keypad"
+              title="Toggle Agent keypad"
+              className={`inline-flex size-8 items-center justify-center rounded-md border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                desktopKeypadOpen
+                  ? "border-primary/50 bg-primary/15 text-primary"
+                  : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+            >
+              <Keyboard className="size-3.5" aria-hidden="true" />
+            </button>
+          )}
+          {code === null ? null : (
+            <a
+              href={buildWorkspaceImportUrl(code)}
+              onClick={handoffToWorkspace}
+              aria-label="Open in Workspace"
+              title="Open in Workspace"
+              className="inline-flex size-8 items-center justify-center rounded-md border border-primary/40 bg-primary/10 text-primary transition-colors hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Columns2 className="size-3.5" aria-hidden="true" />
+            </a>
+          )}
+        </div>
       </header>
       <div ref={viewportRef} className="relative min-h-0 flex-1 overflow-hidden">
         <div
@@ -632,9 +823,9 @@ export default function TerminalPage() {
           </div>
         </div>
         {showOverlay ? (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/60 text-center text-neutral-200">
-            <div className="pointer-events-auto max-w-md space-y-2 p-6">
-              <p role="status" aria-live="polite" className="text-lg font-medium">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#070b12]/75 text-center text-foreground">
+            <div className="pointer-events-auto max-w-md space-y-3 rounded-xl border border-border bg-card/95 p-6 shadow-2xl">
+              <p role="status" aria-live="polite" className="text-base font-medium">
                 {phase === "error"
                   ? "Connection failed"
                   : hostOnline
@@ -645,17 +836,28 @@ export default function TerminalPage() {
                         : "Waiting for host…"
                     : "Host is offline"}
               </p>
-              {detail === null ? null : <p className="text-sm text-neutral-400">{detail}</p>}
+              {detail === null ? null : <p className="text-xs text-muted-foreground">{detail}</p>}
               {phase === "error" ? (
-                <a className="text-sm underline underline-offset-4" href="/">
-                  Back to TokiAPI
-                </a>
+                <div className="flex items-center justify-center gap-2 pt-1">
+                  <a
+                    className="inline-flex h-8 items-center rounded-md border border-border bg-background px-3 text-xs text-foreground hover:bg-muted"
+                    href="/tokimeki"
+                  >
+                    Workspace
+                  </a>
+                  <a
+                    className="inline-flex h-8 items-center rounded-md px-3 text-xs text-muted-foreground hover:text-foreground"
+                    href="/"
+                  >
+                    Back to TokiAPI
+                  </a>
+                </div>
               ) : null}
             </div>
           </div>
         ) : null}
         {fixedSize !== null ? (
-          <div className="absolute right-2 top-2 z-20 flex items-center gap-2">
+          <div className="absolute right-2.5 top-2.5 z-20 flex items-center gap-2">
             {isMobile && (!isLandscapeDevice || forcedLandscape) ? (
               <button
                 type="button"
@@ -665,7 +867,7 @@ export default function TerminalPage() {
                 title={forcedLandscape ? "Switch to portrait" : "Switch to landscape"}
                 className={FLOAT_BUTTON_CLASS}
               >
-                <RotateCcw className="size-5" aria-hidden="true" />
+                <RotateCcw className="size-4" aria-hidden="true" />
               </button>
             ) : null}
             <button
@@ -675,21 +877,21 @@ export default function TerminalPage() {
               aria-label={fitScreen ? "Disable fit to screen" : "Fit to screen"}
               title={fitScreen ? "Disable fit to screen" : "Fit to screen"}
               aria-pressed={fitScreen}
-              className={`${FLOAT_BUTTON_CLASS} ${fitScreen ? "text-sky-300" : ""}`}
+              className={`${FLOAT_BUTTON_CLASS} ${fitScreen ? "border-primary/50 text-primary" : ""}`}
             >
               {fitScreen ? (
-                <Minimize2 className="size-5" aria-hidden="true" />
+                <Minimize2 className="size-4" aria-hidden="true" />
               ) : (
-                <Maximize2 className="size-5" aria-hidden="true" />
+                <Maximize2 className="size-4" aria-hidden="true" />
               )}
             </button>
           </div>
         ) : null}
       </div>
-      {isMobile && attachInfo?.mode !== "listener" ? (
+      {showInteractiveKeypad ? (
         <>
           {systemKeyboardVisible ? (
-            <div className="shrink-0 border-t border-neutral-800 bg-neutral-950/95 px-1.5 pt-1.5">
+            <div className="shrink-0 border-t border-border/80 bg-[hsl(222_47%_6%)] px-1.5 pt-1.5">
               <div className="flex items-end gap-1.5">
                 <textarea
                   ref={composerRef}
@@ -700,9 +902,6 @@ export default function TerminalPage() {
                     resizeComposer(event.currentTarget);
                   }}
                   onBlur={() => {
-                    // A tap on Send uses pointerdown+preventDefault, so the
-                    // textarea keeps focus and this check stays true. A keypad
-                    // tap may blur it on some browsers; keep the composer then.
                     window.setTimeout(() => {
                       if (keypadInteractingRef.current) return;
                       const active = document.activeElement;
@@ -714,14 +913,14 @@ export default function TerminalPage() {
                       }
                     }, 0);
                   }}
-                  placeholder="Type, then send (adds Enter)"
+                  placeholder="Type prompt or command, then send (adds Enter)"
                   aria-label="Terminal input buffer"
                   autoCapitalize="off"
                   autoCorrect="off"
                   spellCheck={false}
                   // >=16px (text-base) prevents the iOS focus auto-zoom; min-w-0
                   // keeps the fixed-size Send button inside the composer row.
-                  className="max-h-36 min-h-11 min-w-0 flex-1 resize-none rounded-md border border-neutral-700 bg-neutral-900 px-3 py-2 text-base outline-none placeholder:text-neutral-400 focus:border-neutral-500"
+                  className="max-h-36 min-h-11 min-w-0 flex-1 resize-none rounded-md border border-input bg-card px-3 py-2 text-base text-foreground outline-none placeholder:text-muted-foreground focus:border-primary"
                 />
                 <button
                   type="button"
@@ -732,7 +931,7 @@ export default function TerminalPage() {
                     event.preventDefault();
                     sendDraft();
                   }}
-                  className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-md bg-neutral-100 text-neutral-900 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-950"
+                  className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-md bg-primary text-primary-foreground disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <SendHorizontal className="size-5" aria-hidden="true" />
                 </button>
@@ -747,6 +946,7 @@ export default function TerminalPage() {
             onToggleModifier={toggleMod}
             onPaste={() => void pasteClipboard()}
             onToggleKeyboard={toggleSystemKeyboard}
+            onSendRaw={sendRawSequence}
             onInteract={() => {
               keypadInteractingRef.current = true;
               window.setTimeout(() => {

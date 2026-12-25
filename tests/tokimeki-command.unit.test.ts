@@ -183,6 +183,32 @@ describe("ACP catalog", () => {
       expect(config.endsWith(`\n${suffix}`)).toBe(true);
     }
   });
+
+  it("emits opt-in TOKIMEKI_ALLOW_SPAWN=1, TOKIMEKI_TOKIAPI_ORIGIN, and config fields only when enabled", () => {
+    const offEnv = buildHostCommand({ ...BASE, shell: "bash", agent: "claude" });
+    expect(offEnv).not.toContain("TOKIMEKI_ALLOW_SPAWN");
+    expect(offEnv).not.toContain("TOKIMEKI_TOKIAPI_ORIGIN");
+
+    const onEnv = buildHostCommand({
+      ...BASE,
+      shell: "bash",
+      agent: "claude",
+      allowSpawn: true,
+      tokiapiOrigin: "https://tokiapi.app",
+    });
+    expect(onEnv).toContain("export TOKIMEKI_ALLOW_SPAWN='1'");
+    expect(onEnv).toContain("export TOKIMEKI_TOKIAPI_ORIGIN='https://tokiapi.app'");
+
+    const onConfig = JSON.parse(
+      buildHostConfigEnvelope({
+        ...BASE,
+        allowSpawn: true,
+        tokiapiOrigin: "https://tokiapi.app",
+      }),
+    ) as Record<string, unknown>;
+    expect(onConfig.allowSpawn).toBe(true);
+    expect(onConfig.tokiapiOrigin).toBe("https://tokiapi.app");
+  });
 });
 
 describe("buildAttachCommand", () => {

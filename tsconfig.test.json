@@ -17,6 +17,7 @@
   "exclude": [
     "tests/tokimeki-viewer-e2e.test.ts",
     "tests/tokimeki-viewer-passcode.unit.test.ts",
+    "tests/tokimeki-workbench-client.unit.test.ts",
     "tests/ui"
   ]
 }
