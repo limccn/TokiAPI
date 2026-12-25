@@ -75,6 +75,76 @@ export interface WorkbenchAuthIdentity {
   readonly namespace: string | null;
 }
 
+function mountChildInWorkspace(
+  ws: WorkbenchWorkspace,
+  childId: string,
+  parentId: string,
+  target: SpawnShellOptions["target"],
+): WorkbenchWorkspace {
+  if (target === "sidebar-only") return ws;
+  if (target === "p1") {
+    return {
+      ...ws,
+      collapsed: false,
+      panes: { ...ws.panes, p1: childId },
+      focusedPane: "p1",
+    };
+  }
+  if (target === "p2") {
+    return {
+      ...ws,
+      collapsed: false,
+      layout: ws.layout === "single" ? "split-horizontal" : ws.layout,
+      panes: { ...ws.panes, p2: childId },
+      focusedPane: "p2",
+    };
+  }
+  const visible = visibleSlotsForLayout(ws.layout);
+  const emptySlot = visible.find((s) => ws.panes[s] === null);
+  if (emptySlot !== undefined) {
+    return {
+      ...ws,
+      collapsed: false,
+      panes: { ...ws.panes, [emptySlot]: childId },
+      focusedPane: emptySlot,
+    };
+  }
+  if (ws.layout === "single") {
+    return {
+      ...ws,
+      collapsed: false,
+      layout: "split-horizontal",
+      panes: { ...ws.panes, p2: childId },
+      focusedPane: "p2",
+    };
+  }
+  if (ws.layout === "split-horizontal" || ws.layout === "split-vertical") {
+    return {
+      ...ws,
+      collapsed: false,
+      layout: "split-3col",
+      panes: { ...ws.panes, p3: childId },
+      focusedPane: "p3",
+    };
+  }
+  if (ws.layout === "split-3col") {
+    return {
+      ...ws,
+      collapsed: false,
+      layout: "grid-2x2",
+      panes: { ...ws.panes, p4: childId },
+      focusedPane: "p4",
+    };
+  }
+  const nextSlot: PaneSlot = ws.panes.p1 === parentId ? "p2" : "p4";
+  return {
+    ...ws,
+    collapsed: false,
+    panes: { ...ws.panes, [nextSlot]: childId },
+    focusedPane: nextSlot,
+  };
+}
+
 export function useWorkbenchStore(
   initialImport: WorkspaceHandoffPayload | null,
   identity: WorkbenchAuthIdentity,
@@ -702,36 +772,12 @@ export function useWorkbenchStore(
         ...prev,
         sessions: [...prev.sessions, childSession],
         workspaces: prev.workspaces.map((ws) => {
-          if (ws.id !== parent.workspaceId) return ws;
-          if (target === "sidebar-only") return { ...ws, collapsed: false };
-          if (target === "p1") {
-            return {
-              ...ws,
-              collapsed: false,
-              panes: { ...ws.panes, p1: childSession.id },
-              focusedPane: "p1",
-            };
-          }
-          if (target === "p2") {
-            return {
-              ...ws,
-              collapsed: false,
-              layout: ws.layout === "single" ? "split-horizontal" : ws.layout,
-              panes: { ...ws.panes, p2: childSession.id },
-              focusedPane: "p2",
-            };
-          }
-          const visible = visibleSlotsForLayout(ws.layout);
-          const emptySlot = visible.find((s) => ws.panes[s] === null);
-          const nextSlot: PaneSlot =
-            emptySlot ?? (ws.panes.p1 === parent.id ? "p2" : "p1");
-          return {
-            ...ws,
-            collapsed: false,
-            layout: ws.layout === "single" ? "split-horizontal" : ws.layout,
-            panes: { ...ws.panes, [nextSlot]: childSession.id },
-            focusedPane: nextSlot,
-          };
+          const isOwner = ws.id === parent.workspaceId;
+          const isActive = ws.id === prev.activeWorkspaceId;
+          if (!isOwner && !isActive) return ws;
+          const expanded = isOwner ? { ...ws, collapsed: false } : ws;
+          if (!isActive) return expanded;
+          return mountChildInWorkspace(expanded, childSession.id, parent.id, target);
         }),
       }));
     },
@@ -909,36 +955,12 @@ export function useWorkbenchStore(
         ...prev,
         sessions: [...prev.sessions, childSession],
         workspaces: prev.workspaces.map((ws) => {
-          if (ws.id !== parent.workspaceId) return ws;
-          if (options.target === "sidebar-only") return { ...ws, collapsed: false };
-          if (options.target === "p1") {
-            return {
-              ...ws,
-              collapsed: false,
-              panes: { ...ws.panes, p1: childSession.id },
-              focusedPane: "p1",
-            };
-          }
-          if (options.target === "p2") {
-            return {
-              ...ws,
-              collapsed: false,
-              layout: ws.layout === "single" ? "split-horizontal" : ws.layout,
-              panes: { ...ws.panes, p2: childSession.id },
-              focusedPane: "p2",
-            };
-          }
-          const visible = visibleSlotsForLayout(ws.layout);
-          const emptySlot = visible.find((s) => ws.panes[s] === null);
-          const nextSlot: PaneSlot =
-            emptySlot ?? (ws.panes.p1 === parent.id ? "p2" : "p1");
-          return {
-            ...ws,
-            collapsed: false,
-            layout: ws.layout === "single" ? "split-horizontal" : ws.layout,
-            panes: { ...ws.panes, [nextSlot]: childSession.id },
-            focusedPane: nextSlot,
-          };
+          const isOwner = ws.id === parent.workspaceId;
+          const isActive = ws.id === prev.activeWorkspaceId;
+          if (!isOwner && !isActive) return ws;
+          const expanded = isOwner ? { ...ws, collapsed: false } : ws;
+          if (!isActive) return expanded;
+          return mountChildInWorkspace(expanded, childSession.id, parent.id, options.target);
         }),
       }));
     },

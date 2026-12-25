@@ -86,7 +86,7 @@ import type { WindowSizePreset } from "../../lib/window-size";
 import { withAttachLock } from "../../viewer/attach-mutex";
 import type { AttachSessionDraft } from "../hooks/use-workbench-store";
 import { extractInviteCode } from "../storage";
-import type { SessionRoleMode } from "../types";
+import { ANONYMOUS_WORKSPACE_ID, type SessionRoleMode } from "../types";
 
 export type NewSessionTab = "attach" | "host";
 
@@ -113,7 +113,8 @@ export function NewSessionDialog({
   const config = useApiConfig();
   const session = useSession();
   const signedIn = session.user !== null;
-  const namespaceQuery = useTokimekiNamespace(signedIn && open);
+  const usePersonalHost = signedIn && workspaceId !== ANONYMOUS_WORKSPACE_ID;
+  const namespaceQuery = useTokimekiNamespace(usePersonalHost && open);
   const createToken = useCreateTokimekiToken();
   const createInvite = useCreateTokimekiInvite();
   const anonHost = useAnonHost();
@@ -414,7 +415,7 @@ export function NewSessionDialog({
     }
     if (
       sessionTokenOverride.length > 0 &&
-      signedIn &&
+      usePersonalHost &&
       !isValidSessionToken(sessionTokenOverride)
     ) {
       setHostError("Session token must be 6-8 digits");
@@ -423,7 +424,7 @@ export function NewSessionDialog({
     setHostPending(true);
     try {
       const sessionToken =
-        signedIn && sessionTokenOverride.length > 0
+        usePersonalHost && sessionTokenOverride.length > 0
           ? sessionTokenOverride
           : generateSessionToken();
       const options: HostOptions = {
@@ -438,7 +439,7 @@ export function NewSessionDialog({
       let sessionName: string;
       let inviteUrl: string;
       let expiresAt: string | null = null;
-      if (signedIn) {
+      if (usePersonalHost) {
         const nsResult =
           namespaceQuery.data ?? (await namespaceQuery.refetch()).data ?? undefined;
         if (nsResult === undefined) {
@@ -457,7 +458,6 @@ export function NewSessionDialog({
         }
         const created = await createToken.mutateAsync({ name: `host-${sessionName}` });
         hostToken = created.token;
-        expiresAt = created.record.expiresAt;
         const invite = await createInvite.mutateAsync({
           session: sessionName,
           mode: listener ? "listener" : "viewer",
@@ -466,6 +466,7 @@ export function NewSessionDialog({
           passcodeRequired: passcodeOn,
         });
         inviteUrl = invite.invite.url;
+        expiresAt = invite.invite.expiresAt;
       } else {
         const anonymous = await anonHost.mutateAsync({ passcodeRequired: passcodeOn });
         hostToken = anonymous.token;
@@ -481,8 +482,8 @@ export function NewSessionDialog({
         sessionToken,
         inviteUrl,
         expiresAt,
-        anonymous: !signedIn,
-        allowWeb: signedIn ? allowWeb : true,
+        anonymous: !usePersonalHost,
+        allowWeb: usePersonalHost ? allowWeb : true,
         options,
       });
     } catch (error) {
@@ -986,7 +987,7 @@ export function NewSessionDialog({
                   </div>
                 )}
 
-                {signedIn && (
+                {usePersonalHost && (
                   <OptionSection title="Session">
                     <EditableField
                       id="hub-session-name"
@@ -1058,7 +1059,7 @@ export function NewSessionDialog({
                       aria-label="Enable remote shell spawn"
                     />
                   </div>
-                  {signedIn && (
+                  {usePersonalHost && (
                     <>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-medium">Browser access</span>
@@ -1093,7 +1094,7 @@ export function NewSessionDialog({
                   )}
                 </OptionSection>
 
-                {!signedIn && (
+                {!signedIn ? (
                   <div className="flex items-center justify-between rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
                     <span>Sign in for custom TTL &amp; namespace</span>
                     <Link
@@ -1104,7 +1105,11 @@ export function NewSessionDialog({
                       Sign in
                     </Link>
                   </div>
-                )}
+                ) : !usePersonalHost ? (
+                  <div className="rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
+                    Anonymous workspace — generates an ephemeral anonymous host.
+                  </div>
+                ) : null}
 
                 {hostError !== null && (
                   <p role="alert" className="text-xs text-destructive">
