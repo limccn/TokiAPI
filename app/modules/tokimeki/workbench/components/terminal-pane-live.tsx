@@ -106,6 +106,22 @@ export function TerminalPaneLive({
   const modifiersRef = useRef<ModifierState>(NO_MODIFIERS);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const keypadInteractingRef = useRef(false);
+  const latestRef = useRef({
+    onFocus,
+    onRegisterLiveClient,
+    onUpdateSessionMeta,
+    isTouchDevice,
+    sessionSlug: session.sessionSlug,
+    mode: session.mode,
+  });
+  latestRef.current = {
+    onFocus,
+    onRegisterLiveClient,
+    onUpdateSessionMeta,
+    isTouchDevice,
+    sessionSlug: session.sessionSlug,
+    mode: session.mode,
+  };
 
   const [phase, setPhase] = useState<LivePhase>(() =>
     session.status === "offline" ? "disconnected" : "connecting",
@@ -191,8 +207,8 @@ export function TerminalPaneLive({
       terminal.loadAddon(fit);
       terminal.open(host);
       terminal.textarea?.addEventListener("focus", () => {
-        onFocus();
-        if (isTouchDevice) setSystemKeyboardVisible(true);
+        latestRef.current.onFocus();
+        if (latestRef.current.isTouchDevice) setSystemKeyboardVisible(true);
       });
       terminalRef.current = terminal;
 
@@ -266,8 +282,8 @@ export function TerminalPaneLive({
 
       const client = new TokimekiViewerClient({
         code: session.code,
-        session: session.sessionSlug,
-        mode: session.mode,
+        session: latestRef.current.sessionSlug,
+        mode: latestRef.current.mode,
         passcode: passcodeValue,
         passcodeGate: passcodeValue !== null,
         initialSize: { cols: terminal.cols, rows: terminal.rows },
@@ -277,7 +293,7 @@ export function TerminalPaneLive({
           terminal.write(bytes);
         },
         onAttachMeta: (meta) => {
-          onUpdateSessionMeta(session.id, {
+          latestRef.current.onUpdateSessionMeta(session.id, {
             ...(meta.session !== undefined ? { sessionSlug: meta.session } : {}),
             ...(meta.mode !== undefined ? { mode: meta.mode } : {}),
             ...(meta.passcodeRequired !== undefined
@@ -287,7 +303,7 @@ export function TerminalPaneLive({
           });
         },
         onSpawnCapability: (cap) => {
-          onUpdateSessionMeta(session.id, {
+          latestRef.current.onUpdateSessionMeta(session.id, {
             supportsSpawn: cap.enabled,
             ...(cap.shells !== undefined ? { allowedSpawnShells: cap.shells } : {}),
           });
@@ -310,24 +326,24 @@ export function TerminalPaneLive({
           if (message !== undefined) setDetail(message);
           if (state === "live") {
             setPhase("live");
-            onUpdateSessionMeta(session.id, { status: "live" });
+            latestRef.current.onUpdateSessionMeta(session.id, { status: "live" });
           } else if (state === "connecting" || state === "reconnecting") {
-            onUpdateSessionMeta(session.id, { status: "connecting" });
+            latestRef.current.onUpdateSessionMeta(session.id, { status: "connecting" });
           } else if (state === "invalid-link") {
             setPhase("invalid-link");
-            onUpdateSessionMeta(session.id, { status: "offline" });
+            latestRef.current.onUpdateSessionMeta(session.id, { status: "offline" });
           } else if (state === "failed") {
             setPhase("error");
-            onUpdateSessionMeta(session.id, { status: "offline" });
+            latestRef.current.onUpdateSessionMeta(session.id, { status: "offline" });
           } else if (state === "host-offline") {
             setPhase("live");
             setHostOnline(false);
-            onUpdateSessionMeta(session.id, { status: "offline" });
+            latestRef.current.onUpdateSessionMeta(session.id, { status: "offline" });
           }
         },
         onHostOnline: (online) => {
           setHostOnline(online);
-          if (online) onUpdateSessionMeta(session.id, { status: "live" });
+          if (online) latestRef.current.onUpdateSessionMeta(session.id, { status: "live" });
         },
         onPasscodeRequired: (message) => {
           forgetPasscodeValue(session.code);
@@ -335,7 +351,7 @@ export function TerminalPaneLive({
           setPasscodeError(message);
           setPhase("passcode");
           startedRef.current = false;
-          onUpdateSessionMeta(session.id, {
+          latestRef.current.onUpdateSessionMeta(session.id, {
             passcodeRequired: true,
             status: "passcode-locked",
           });
@@ -344,7 +360,7 @@ export function TerminalPaneLive({
       });
 
       clientRef.current = client;
-      onRegisterLiveClient(session.id, client);
+      latestRef.current.onRegisterLiveClient(session.id, client);
       terminal.onResize(() => scheduleRelayout());
 
       terminal.onData((data) =>
@@ -360,17 +376,7 @@ export function TerminalPaneLive({
       scheduleRelayout();
       client.start();
     },
-    [
-      isTouchDevice,
-      onFocus,
-      onRegisterLiveClient,
-      onUpdateSessionMeta,
-      session.code,
-      session.id,
-      session.mode,
-      session.sessionSlug,
-      teardown,
-    ],
+    [session.code, session.id, teardown],
   );
 
   useEffect(() => {
@@ -379,6 +385,7 @@ export function TerminalPaneLive({
       setPhase("disconnected");
       return;
     }
+    if (startedRef.current) return;
     const remembered = readRememberedPasscode(session.code);
     if (remembered.value !== null && (session.passcodeRequired || remembered.needed)) {
       setPasscode(remembered.value);
@@ -388,20 +395,12 @@ export function TerminalPaneLive({
     }
     if (session.passcodeRequired) {
       setPhase("passcode");
-      onUpdateSessionMeta(session.id, { status: "passcode-locked" });
+      latestRef.current.onUpdateSessionMeta(session.id, { status: "passcode-locked" });
       return;
     }
     setPhase("connecting");
     void begin(null);
-  }, [
-    begin,
-    isOffline,
-    onUpdateSessionMeta,
-    session.code,
-    session.id,
-    session.passcodeRequired,
-    teardown,
-  ]);
+  }, [begin, isOffline, session.code, session.id, session.passcodeRequired, teardown]);
 
   useEffect(() => () => teardown(), [teardown]);
 
@@ -636,7 +635,9 @@ export function TerminalPaneLive({
                 ? "Spawn new shell (tokimeki v1.2)"
                 : session.mode === "listener"
                   ? "Read-only listener cannot spawn shells"
-                  : "Host does not advertise spawn-shell capability"
+                  : phase !== "live" || !hostOnline
+                    ? "Connect session to spawn shells"
+                    : "Host does not advertise spawn-shell capability"
             }
             className={cn(
               "flex size-6 items-center justify-center rounded border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
