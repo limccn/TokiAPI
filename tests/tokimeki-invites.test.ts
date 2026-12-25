@@ -281,10 +281,12 @@ describe("invite token + attach", () => {
         session: string;
         mode: string;
         passcodeRequired: boolean;
+        expiresAt: string;
       };
       expect(attachBody.session).toBe(`${ns}.abc`);
       expect(attachBody.mode).toBe("viewer");
       expect(attachBody.passcodeRequired).toBe(false);
+      expect(attachBody.expiresAt).toBe(created.invite.expiresAt);
       const setCookie = attach.headers.get("set-cookie") ?? "";
       expect(setCookie).toContain("tokimeki_attach=");
       expect(setCookie).toContain("HttpOnly");

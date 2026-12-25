@@ -1,6 +1,8 @@
 // Mobile keypad byte sequences and latched Ctrl/Alt/Shift handling.
 import { describe, expect, it } from "vitest";
 import {
+  AGENT_QUICK_ACTIONS,
+  AGENT_SLASH_COMMANDS,
   applyModifiersToInput,
   encodeTerminalKey,
   NO_MODIFIERS,
@@ -97,5 +99,25 @@ describe("toggleModifier", () => {
       alt: true,
       shift: true,
     });
+  });
+});
+
+describe("AGENT_QUICK_ACTIONS & AGENT_SLASH_COMMANDS", () => {
+  it("exposes accurate escape/control sequences for agent CLIs", () => {
+    const byId = new Map(AGENT_QUICK_ACTIONS.map((a) => [a.id, a]));
+    expect(byId.get("shift-tab")?.sequence).toBe("\x1b[Z");
+    expect(byId.get("ctrl-c")?.sequence).toBe("\x03");
+    expect(byId.get("esc-esc")?.sequence).toBe("\x1b\x1b");
+    expect(byId.get("approve-1")?.sequence).toBe("1\r");
+    expect(byId.get("approve-2")?.sequence).toBe("2\r");
+    expect(byId.get("newline")?.sequence).toBe("\x1b\r");
+  });
+
+  it("includes core slash commands for agy, claude code, and codex", () => {
+    const cmds = AGENT_SLASH_COMMANDS.map((c) => c.command);
+    expect(cmds).toContain("/plan");
+    expect(cmds).toContain("/compact");
+    expect(cmds).toContain("/clear");
+    expect(cmds).toContain("/goal");
   });
 });

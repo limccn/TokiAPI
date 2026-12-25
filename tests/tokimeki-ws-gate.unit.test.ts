@@ -7,6 +7,7 @@ import {
   PASSCODE_GATE_TIMEOUT_MS,
   POLICY_VIOLATION_CLOSE,
 } from "../src/routes/tokimeki/public/ws";
+import { sanitizeRelayText } from "../src/routes/tokimeki/public/common";
 
 type Listener = (event: unknown) => void;
 
@@ -159,5 +160,59 @@ describe("attachPasscodeGate（Phase 2 安全边界）", () => {
 
     expect(server.closed).toHaveLength(0);
     expect(upstream.sent).toEqual(['{"type":"hello"}']);
+  });
+});
+
+describe("sanitizeRelayText（spawn-shell v1.2 透传合约锁）", () => {
+  it("welcome 仅剥离 TURN 凭据，完整保留 host.capabilities.spawn", () => {
+    const raw = JSON.stringify({
+      type: "welcome",
+      hostOnline: true,
+      iceServers: [{ urls: "turn:example.com" }],
+      iceProvider: "cloudflare",
+      iceExpiresAt: "2026-12-25T10:00:00Z",
+      clients: [
+        {
+          role: "host",
+          capabilities: {
+            spawn: { enabled: true, shells: ["zsh", "bash"], maxChildren: 4 },
+          },
+        },
+      ],
+    });
+    const out = sanitizeRelayText(raw);
+    expect(out).not.toBeNull();
+    const parsed = JSON.parse(out ?? "{}") as Record<string, unknown>;
+    expect(parsed.iceServers).toBeUndefined();
+    expect(parsed.iceProvider).toBeUndefined();
+    expect(parsed.clients).toEqual([
+      {
+        role: "host",
+        capabilities: {
+          spawn: { enabled: true, shells: ["zsh", "bash"], maxChildren: 4 },
+        },
+      },
+    ]);
+  });
+
+  it("spawn-shell 与 spawn-shell-result 控制帧原样透传", () => {
+    const req = JSON.stringify({
+      v: 1,
+      type: "spawn-shell",
+      requestId: "req-1",
+      shell: "zsh",
+      cwd: "inherit",
+    });
+    const res = JSON.stringify({
+      v: 1,
+      type: "spawn-shell-result",
+      requestId: "req-1",
+      ok: true,
+      code: "k8m2x9p5q7w3r6t8",
+      session: "c6a2k.sh-1",
+      mode: "viewer",
+    });
+    expect(sanitizeRelayText(req)).toBe(req);
+    expect(sanitizeRelayText(res)).toBe(res);
   });
 });

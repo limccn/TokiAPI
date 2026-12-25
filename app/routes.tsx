@@ -43,12 +43,11 @@ export const router = createBrowserRouter([
     ],
   },
 
-  // Tokimeki 公开 Hub（11-18-tokimeki-getting-started）：未登录可走匿名 Host 流程，
-  // 因此**不能**放进 AppLayout（未登录会被重定向到 /login）。
-  // /tokimeki/host 与 /tokimeki/attach 是同一向导的直达模式（跳过 Install）。
-  { path: "tokimeki", element: lazyPage(() => import("@/routes/tokimeki-home")) },
-  { path: "tokimeki/host", element: lazyPage(() => import("@/routes/tokimeki-home")) },
-  { path: "tokimeki/attach", element: lazyPage(() => import("@/routes/tokimeki-home")) },
+  // Tokimeki 统一多 Session 工作台（12-25-tokimeki-multi-session-workbench）：
+  // /tokimeki 直接进入工作台；/tokimeki/host 与 /tokimeki/attach 保留兼容并自动展开对应面板。
+  { path: "tokimeki", element: lazyPage(() => import("@/routes/tokimeki-workspace")) },
+  { path: "tokimeki/host", element: lazyPage(() => import("@/routes/tokimeki-workspace")) },
+  { path: "tokimeki/attach", element: lazyPage(() => import("@/routes/tokimeki-workspace")) },
 
   // 认证页（public；已登录时内部重定向到 /dashboard）
   { path: "/login", element: lazyPage(() => import("@/routes/login")) },
