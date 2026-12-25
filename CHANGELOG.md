@@ -2,14 +2,25 @@
 
 All notable changes to TokiAPI are documented here. Format: Keep a Changelog; dates are UTC+8 release days.
 
-## Unreleased — 2026-12-24
+## v0.2.0 — 2026-12-25
 
-### Security & Billing
+### Protocol Adaptation (Codex v0.180 & Anthropic / Claude Code 2026-12)
+
+- **Codex v0.180 / Responses API** (`d741799`, `0b432cd`) — deferred `toInternal` + `max_tokens` clamp to the `convert` branch (`deferToInternal: true`, with `validateRawBody` preserving stateless D7 400 across all paths) so native Responses `verbatim` upstreams are immune to future item types; added convert-path drop+warn support for `shell_call` / `local_shell_call` / `apply_patch_call` pairs (6) and `compaction` / `compaction_summary` / `configuration_update` / `item_reference` (4); fixed assistant history replay dropping `output_text` / `refusal` content blocks; generalized verbatim `sanitizeResponsesInput` across all 5 tool-call pairs; logged `text.verbosity` drops.
+- **Anthropic / Claude Code 2026-12** (`4a39a35`, `0b432cd`) — added zero-billing `POST /v1/messages/count_tokens` (plus `/anthropic/{v1/,}messages/count_tokens`) pass-through targeting the first Anthropic-dialect `messages` candidate (404 when OpenAI-only, reusing `buildUpstreamHeaders` for Bearer/subscription upstreams); filtered Anthropic server-side tools (`web_search_*`, `wait_20261101`, etc.) on the convert path with `tool_choice` downgrade; added Resumable Messages (`resumption` / `stop_details` / `incomplete_content`) convert pass-through and OpenAI-dialect 400 fail-closed; mapped `pause_turn` → `stop` (+ warn) and `model_context_window_exceeded` → `length`; updated `createAnthropicUsageDetector` to honor cumulative `message_delta` input/cache usage; added `output_config.effort` → `reasoning_effort` reverse mapping (with R2 skip guard) and Async Tools `tool_result.status:"running"` prefixing; extended live E2E (`verify-protocol-adapt.mjs`, 54/54 PASS).
+
+### Security, Billing & Ops Hardening
 
 - **`ADMIN_EMAILS` email verification boundary** (`a397a08`) — `promoteAdminIfListed` now requires `emailVerified === true` (aligned with the phone-binding gate bypass), closing privilege escalation via unverified `changeEmail`; `afterEmailVerification` now triggers immediate promotion upon verification.
 - **Anthropic cached-token billing** (`a397a08`) — unified `normalizeAnthropicInputTokens` across `parseUsage`, `createStreamToOpenAITransform`, and `createAnthropicUsageDetector`, summing Anthropic's disjoint `input_tokens + cache_creation_input_tokens + cache_read_input_tokens` into `promptTokens` while billing only `cache_read_input_tokens` at the cached rate.
 - **Idle-timeout guard** (`a397a08`) — `readJsonBodyWithIdleTimeout` now tracks `idleTimedOut` and throws `"Upstream body idle timeout"` instead of parsing truncated bytes on stalled non-streaming upstream responses.
 - **`*.lmlh.net` retirement** (`a397a08`) — removed legacy `E2E_STG=1` / `lmlh.net` references from scripts and test fixtures; staging (`cf-ai-gateway-staging`) moved to `stg.tokiapi.app` / `stg-api.tokiapi.app`.
+- **WS passcode gate & rate-limit hygiene & deploy preflight** (`6744733`) — added 15s timeout and 32-frame/64KiB limits on WS passcode gating, isolate rate-counter expiry sweep, and read-only `deploy-preflight` pre/post checks.
+
+### Modularization, CI & UI Hygiene
+
+- **CI SPA smoke & jsdom UI test harness** (`8c1c85b`) — wired SPA smoke verification into CI and added zero-dependency jsdom component tests (`vitest.ui.config.ts`, `tsconfig.ui-test.json`) for Tokimeki, Meki, and Terminal views.
+- **Backend & frontend modularization** (`ed2368f`, `40e3b8f`, `08416e4`) — split Responses adapter into `inbound`/`outbound`/`stream`/`shared`, extracted shared `body-timeout` reader and UI pagination/keypad/docs modules, aligned docs/changelog, and unified LF line endings.
 
 ### Tokimeki console, hub & mobile attach (2026-12)
 
