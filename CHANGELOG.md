@@ -2,6 +2,18 @@
 
 All notable changes to TokiAPI are documented here. Format: Keep a Changelog; dates are UTC+8 release days.
 
+## v0.2.1 — 2026-12-25
+
+### Tokimeki Unified Multi-Session Workspace & `spawn-shell v1.2`
+
+- **Unified `/tokimeki` Multi-Session Workspace** (`5c4aaf0`, `4052cca`) — consolidated `/tokimeki`, `/tokimeki/workspace`, `/tokimeki/host`, and `/tokimeki/attach` into a single dual-column workspace with an embedded Attach/Host `NewSessionDialog` (preserving `/tokimeki/host` and `/tokimeki/attach#t-<code>` deep links).
+- **Local-First & Zero-Telemetry Storage** (`5c4aaf0`) — workspaces, session lists, history, and split layouts live exclusively in browser `localStorage` with JSON backup/restore and one-click clear; passcodes stay in tab-scoped `sessionStorage` only and are wiped on archive, workspace delete, or clear local.
+- **Collapsible Workspaces & Mixed-Mode Support** (`5c4aaf0`, `518e615`) — signed-in users get their personal `<namespace>` workspace (default, protected) alongside `Anonymous` (protected) plus custom workspaces; opening `+ -> Host` on `Anonymous` generates an ephemeral anonymous host (`POST /api/tokimeki/anon-host`) so personal and anonymous sessions can run side-by-side in mixed split layouts.
+- **5 Split Layouts & Drag-and-Drop** (`5c4aaf0`) — single pane, 2-col, 2-row, 3-col, and 2×2 grid with resizable dividers, cross-workspace drag-and-drop, and auto-expanding split mounting when spawning child shells across workspaces.
+- **Unified 44px Mobile & Agent Keypad** (`5c4aaf0`) — shared 3-layer touch keydeck (`Keys` / `Agent` / `Slash`) on `/tokimeki` and `/#t-<code>` with `< 680px` portrait and `>= 680px` landscape breakpoints, plus composer cursor/scroll restoration (`revealComposerEnd`).
+- **Single-Attach Hardening, Expiry & Zero-Leak Handoff** (`5c4aaf0`, `518e615`) — serialized concurrent multi-pane `POST /api/tokimeki/attach` → WS upgrades through `withAttachLock`, eliminated redundant pre-flight `/attach` calls, exposed `expiresAt` on `/api/tokimeki/attach`, fixed signed-in `Wait in Workspace` initial expiry badge (`invite.expiresAt`), and added zero-query-leak `/#t-<code>` → `/tokimeki#import=<code>` handoff.
+- **`spawn-shell v1.2` Cross-Repo Alignment** (`5c4aaf0`, `0.1.14`) — upgraded `@limccn/tokimeki-protocol` to `0.1.14`, added opt-in `Remote shell spawn` toggle (`TOKIMEKI_ALLOW_SPAWN=1` + `TOKIMEKI_TOKIAPI_ORIGIN`), dynamic host shell filtering in `SpawnShellDialog`, and automatic tab `sessionStorage` passcode inheritance for spawned child shells.
+
 ## v0.2.0 — 2026-12-25
 
 ### Protocol Adaptation (Codex v0.180 & Anthropic / Claude Code 2026-12)

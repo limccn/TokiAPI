@@ -1,6 +1,6 @@
 {
   "name": "tokiapi",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "engines": {
@@ -22,7 +22,7 @@
   },
   "dependencies": {
     "@hono/zod-validator": "^0.9.0",
-    "@limccn/tokimeki-protocol": "^0.1.2",
+    "@limccn/tokimeki-protocol": "^0.1.14",
     "@tailwindcss/vite": "^4.3.3",
     "@tanstack/react-query": "^5.102.2",
     "@xterm/addon-fit": "^0.11.0",
