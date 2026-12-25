@@ -169,14 +169,33 @@ function normalizeEmptyToolCallIds(messages: JsonObject[]): void {
 }
 
 /**
+ * Responses 面 verbatim 路径需要维护配对卫生的 (callType, outputType) 组（P1-2 泛化）：
+ * 覆盖标准 function_call 及 Codex/Responses API 扩展工具配对。
+ */
+const RESPONSES_CALL_OUTPUT_PAIRS: ReadonlyArray<
+  readonly [callType: string, outputType: string]
+> = [
+  ["function_call", "function_call_output"],
+  ["custom_tool_call", "custom_tool_call_output"],
+  ["shell_call", "shell_call_output"],
+  ["local_shell_call", "local_shell_call_output"],
+  ["apply_patch_call", "apply_patch_call_output"],
+];
+
+const CALL_TO_OUTPUT_TYPE = new Map<string, string>(RESPONSES_CALL_OUTPUT_PAIRS);
+const OUTPUT_TO_CALL_TYPE = new Map<string, string>(
+  RESPONSES_CALL_OUTPUT_PAIRS.map(([callType, outputType]) => [outputType, callType]),
+);
+
+/**
  * Responses 面 verbatim 路径的 input items 配对卫生（design §1.2 的 Responses 形态）。
  * verbatimRequest 开集透传 rawBody，不经过 buildInternalFromResponses；此函数在发送前
- * 对原始 input items 做同一套修复（不依赖顺序，只按 call_id 全局配对）：
- * - 空 call_id 确定性重命名（call_<n>，避开已用 id；空 output FIFO 绑定）；
- * - 孤儿 function_call_output → 丢弃 + 告警；
- * - 孤儿 function_call → 紧随其后注入合成 function_call_output + 告警；
- * - 重复 output call_id → 首个保留。
- * 全部配对完整时数组顺序与对象引用不变（零回归）。
+ * 对原始 input items 做同一套修复（按 (callType, outputType) 组各自配对，不依赖顺序）：
+ * - 空 call_id 确定性重命名（call_<n>，全局避开已用 id；空 output 在同组内 FIFO 绑定）；
+ * - 孤儿 *_output → 丢弃 + 告警；
+ * - 孤儿 *_call → 紧随其后注入对应合成 *_output + 告警；
+ * - 同组重复 output call_id → 首个保留。
+ * 全部配对完整时数组顺序与对象内容不变（零回归）。
  */
 export function sanitizeResponsesInput(
   input: unknown[],
@@ -186,15 +205,13 @@ export function sanitizeResponsesInput(
     item && typeof item === "object" ? { ...(item as JsonObject) } : item,
   );
 
-  // 空 call_id：先收集已用 id，再按出现顺序分配 call_<n>
+  // 空 call_id：先收集全部配对类型的已用 id，再按组内出现顺序分配 call_<n>
   const used = new Set<string>();
   for (const item of items) {
     if (!item || typeof item !== "object") continue;
     const record = item as JsonObject;
-    if (
-      record["type"] !== "function_call" &&
-      record["type"] !== "function_call_output"
-    ) {
+    const type = typeof record["type"] === "string" ? record["type"] : "";
+    if (!CALL_TO_OUTPUT_TYPE.has(type) && !OUTPUT_TO_CALL_TYPE.has(type)) {
       continue;
     }
     const callId = record["call_id"];
@@ -212,88 +229,123 @@ export function sanitizeResponsesInput(
     used.add(id);
     return id;
   };
-  const emptyCallIds: string[] = [];
+
+  // 按 callType 分组记录空 call_id，确保空 output 只与同组空 call FIFO 绑定
+  const emptyCallIdsByType = new Map<string, string[]>();
   for (const item of items) {
     if (!item || typeof item !== "object") continue;
     const record = item as JsonObject;
-    if (record["type"] !== "function_call") continue;
+    const type = typeof record["type"] === "string" ? record["type"] : "";
+    if (!CALL_TO_OUTPUT_TYPE.has(type)) continue;
     const callId = record["call_id"];
     if (typeof callId === "string" && callId.length > 0) continue;
     const assigned = nextId();
     record["call_id"] = assigned;
-    emptyCallIds.push(assigned);
+    const list = emptyCallIdsByType.get(type) ?? [];
+    list.push(assigned);
+    emptyCallIdsByType.set(type, list);
   }
-  let fifo = 0;
+  const fifoIndexByType = new Map<string, number>();
   for (const item of items) {
     if (!item || typeof item !== "object") continue;
     const record = item as JsonObject;
-    if (record["type"] !== "function_call_output") continue;
+    const type = typeof record["type"] === "string" ? record["type"] : "";
+    const callType = OUTPUT_TO_CALL_TYPE.get(type);
+    if (callType === undefined) continue;
     const callId = record["call_id"];
     if (typeof callId === "string" && callId.length > 0) continue;
-    record["call_id"] =
-      fifo < emptyCallIds.length ? emptyCallIds[fifo] : nextId();
-    fifo += 1;
+    const list = emptyCallIdsByType.get(callType) ?? [];
+    const fifo = fifoIndexByType.get(callType) ?? 0;
+    record["call_id"] = fifo < list.length ? list[fifo] : nextId();
+    fifoIndexByType.set(callType, fifo + 1);
   }
 
-  // 期望集合 E：function_call call_id
-  const expected = new Set<string>();
+  // 期望集合 E（按 callType 分组）：callType -> Set<call_id>
+  const expectedByCallType = new Map<string, Set<string>>();
   for (const item of items) {
     if (!item || typeof item !== "object") continue;
     const record = item as JsonObject;
-    if (record["type"] !== "function_call") continue;
+    const type = typeof record["type"] === "string" ? record["type"] : "";
+    if (!CALL_TO_OUTPUT_TYPE.has(type)) continue;
     const callId = record["call_id"];
     if (typeof callId === "string" && callId.length > 0) {
-      expected.add(callId);
+      let set = expectedByCallType.get(type);
+      if (set === undefined) {
+        set = new Set<string>();
+        expectedByCallType.set(type, set);
+      }
+      set.add(callId);
     }
   }
 
-  // 保留配对 output（重复 id 只留首个）；孤儿 output 丢弃
-  const keptOutputIds = new Set<string>();
+  // 保留配对 output（同组重复 id 只留首个）；孤儿 output 丢弃
+  const keptOutputIdsByCallType = new Map<string, Set<string>>();
   const kept: unknown[] = [];
   for (const item of items) {
-    if (
-      !item ||
-      typeof item !== "object" ||
-      (item as JsonObject)["type"] !== "function_call_output"
-    ) {
+    if (!item || typeof item !== "object") {
       kept.push(item);
       continue;
     }
     const record = item as JsonObject;
+    const type = typeof record["type"] === "string" ? record["type"] : "";
+    const callType = OUTPUT_TO_CALL_TYPE.get(type);
+    if (callType === undefined) {
+      kept.push(item);
+      continue;
+    }
     const callId = record["call_id"];
+    const expected = expectedByCallType.get(callType);
+    let keptSet = keptOutputIdsByCallType.get(callType);
+    if (keptSet === undefined) {
+      keptSet = new Set<string>();
+      keptOutputIdsByCallType.set(callType, keptSet);
+    }
     if (
       typeof callId !== "string" ||
       callId.length === 0 ||
+      expected === undefined ||
       !expected.has(callId) ||
-      keptOutputIds.has(callId)
+      keptSet.has(callId)
     ) {
       logger.warn("orphan_responses_output_dropped", {
+        type,
         call_id: typeof callId === "string" ? callId : "",
       });
       continue;
     }
-    keptOutputIds.add(callId);
+    keptSet.add(callId);
     kept.push(item);
   }
 
-  // 缺失 output 的 function_call → 紧随其后注入合成 output
+  // 缺失 output 的 *_call → 紧随其后注入对应合成 *_output
   const result: unknown[] = [];
-  const synthesized = new Set<string>();
+  const synthesizedByCallType = new Map<string, Set<string>>();
   for (const item of kept) {
     result.push(item);
     if (!item || typeof item !== "object") continue;
     const record = item as JsonObject;
-    if (record["type"] !== "function_call") continue;
+    const type = typeof record["type"] === "string" ? record["type"] : "";
+    const outputType = CALL_TO_OUTPUT_TYPE.get(type);
+    if (outputType === undefined) continue;
     const callId = record["call_id"];
     if (typeof callId !== "string" || callId.length === 0) continue;
-    if (keptOutputIds.has(callId) || synthesized.has(callId)) continue;
-    synthesized.add(callId);
+    const keptSet = keptOutputIdsByCallType.get(type);
+    let synthSet = synthesizedByCallType.get(type);
+    if (synthSet === undefined) {
+      synthSet = new Set<string>();
+      synthesizedByCallType.set(type, synthSet);
+    }
+    if (keptSet?.has(callId) || synthSet.has(callId)) continue;
+    synthSet.add(callId);
     result.push({
-      type: "function_call_output",
+      type: outputType,
       call_id: callId,
       output: SYNTHETIC_TOOL_RESULT,
     });
-    logger.warn("orphan_responses_call_synthesized", { call_id: callId });
+    logger.warn("orphan_responses_call_synthesized", {
+      type,
+      call_id: callId,
+    });
   }
   return result;
 }

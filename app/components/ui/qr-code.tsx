@@ -16,6 +16,8 @@ export interface QrCodeProps {
   readonly caption?: string;
   readonly hint?: string;
   readonly className?: string;
+  /** When set, renders a client-side download link for the SVG QR. */
+  readonly downloadName?: string;
 }
 
 export function QrCode({
@@ -25,6 +27,7 @@ export function QrCode({
   caption,
   hint = "Long-press or right-click to save",
   className,
+  downloadName,
 }: QrCodeProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [src, setSrc] = useState<string | null>(null);
@@ -72,6 +75,15 @@ export function QrCode({
       </div>
       {caption === undefined ? null : <p className="text-xs font-medium">{caption}</p>}
       <p className="text-xs text-muted-foreground">{hint}</p>
+      {downloadName === undefined || src === null ? null : (
+        <a
+          className="text-xs text-muted-foreground underline underline-offset-2"
+          href={src}
+          download={downloadName}
+        >
+          Download QR
+        </a>
+      )}
     </div>
   );
 }

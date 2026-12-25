@@ -203,6 +203,107 @@ async function signJwt(
   return `${signingInput}.${base64UrlEncode(new Uint8Array(signature))}`;
 }
 
+function base64UrlDecode(value: string): Uint8Array | null {
+  if (!/^[A-Za-z0-9_-]+$/u.test(value)) return null;
+  const padded = value
+    .replace(/-/g, "+")
+    .replace(/_/g, "/")
+    .padEnd(value.length + ((4 - (value.length % 4)) % 4), "=");
+  try {
+    return Uint8Array.from(atob(padded), (char) => char.charCodeAt(0));
+  } catch {
+    return null;
+  }
+}
+
+function decodeJsonPart(value: string): Record<string, unknown> | null {
+  const bytes = base64UrlDecode(value);
+  if (bytes === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+export interface VerifiedHostJwt {
+  readonly sub: string;
+  readonly namespace: string;
+  readonly expiresAt: number;
+}
+
+/**
+ * Verify a Host JWT locally with the same private key used for signing.
+ *
+ * This is only for TokiAPI's own share API: the relay verifies independently
+ * through JWKS. Returns `null` on any structural/signature/claim failure so
+ * callers expose a uniform 401 and never echo token material.
+ */
+export async function verifyHostJwt(
+  config: TokimekiJwtConfig,
+  token: string,
+): Promise<VerifiedHostJwt | null> {
+  if (token.length === 0 || token.length > 16_384) return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [headerPart, payloadPart, signaturePart] = parts;
+  if (headerPart === undefined || payloadPart === undefined || signaturePart === undefined) {
+    return null;
+  }
+  const header = decodeJsonPart(headerPart);
+  const payload = decodeJsonPart(payloadPart);
+  const signature = base64UrlDecode(signaturePart);
+  if (header === null || payload === null || signature === null) return null;
+  if (header.alg !== "ES256" || header.kid !== config.kid) return null;
+
+  const { x, y } = config.privateJwk;
+  if (typeof x !== "string" || typeof y !== "string") return null;
+  let verified = false;
+  try {
+    const key = await crypto.subtle.importKey(
+      "jwk",
+      { kty: "EC", crv: "P-256", x, y },
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["verify"],
+    );
+    verified = await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" },
+      key,
+      signature,
+      new TextEncoder().encode(`${headerPart}.${payloadPart}`),
+    );
+  } catch {
+    return null;
+  }
+  if (!verified) return null;
+
+  const now = Math.floor(Date.now() / 1000);
+  const iss = payload.iss;
+  const aud = payload.aud;
+  const sub = payload.sub;
+  const namespace = payload.namespace;
+  const tokenUse = payload.token_use;
+  const scope = payload.scope;
+  const exp = payload.exp;
+  const nbf = payload.nbf;
+  if (iss !== config.issuer || aud !== config.audience) return null;
+  if (tokenUse !== "host") return null;
+  if (typeof scope !== "string" || !scope.split(" ").includes("host")) return null;
+  if (typeof sub !== "string" || sub.length === 0 || sub.length > 256) return null;
+  if (
+    typeof namespace !== "string" ||
+    !/^[a-z0-9][a-z0-9_-]{0,31}$/u.test(namespace)
+  ) {
+    return null;
+  }
+  if (typeof exp !== "number" || !Number.isFinite(exp) || exp <= now) return null;
+  if (typeof nbf === "number" && Number.isFinite(nbf) && nbf > now + 60) return null;
+  return { sub, namespace, expiresAt: exp };
+}
+
 /** 签发 Host JWT（`token_use=host`、`scope=host`）。 */
 export async function signHostJwt(
   config: TokimekiJwtConfig,

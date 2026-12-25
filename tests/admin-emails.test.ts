@@ -20,7 +20,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "../src/db";
 import { inviteCodes, users } from "../src/db/schema";
 import { isAdminEmail, parseAdminEmails } from "../src/lib/admin-emails";
-import { applyMigrations, selfFetch, setupUser, withAdminEmails } from "./helpers";
+import { applyMigrations, createSession, selfFetch, sessionCookie, setupUser, withAdminEmails } from "./helpers";
 
 // Better Auth formCsrfMiddleware 校验 Origin 与 baseURL 一致（vitest env: BETTER_AUTH_URL=http://localhost:5173）
 const ORIGIN = "http://localhost:5173";
@@ -97,6 +97,11 @@ async function userIdOf(email: string): Promise<number> {
   return row.id;
 }
 
+async function markEmailVerified(email: string): Promise<void> {
+  const db = createDb(env);
+  await db.update(users).set({ emailVerified: true }).where(eq(users.email, email));
+}
+
 // ============ A. 纯函数 ============
 
 describe("parseAdminEmails / isAdminEmail（纯函数）", () => {
@@ -132,10 +137,21 @@ describe("parseAdminEmails / isAdminEmail（纯函数）", () => {
 // ============ B. 注册自动提权（user.create.after） ============
 
 describe("注册时自动提权（databaseHooks.user.create.after）", () => {
-  it("名单内邮箱：注册即 admin（且不受 EMAIL_ACCOUNT_ADMIN_PROMOTION_ENABLED=false 约束）", async () => {
+  it("名单内未验证邮箱注册：保持 member（防 changeEmail/未验证邮箱提权）", async () => {
+    const email = "listed-signup-unverified@test.dev";
+    await withAdminEmails(email, async () => {
+      expect(await signUp(email)).toBe(200);
+      expect(await roleOf(email)).toBe("member");
+    });
+  });
+
+  it("名单内已验证邮箱：登录即 admin（且不受 EMAIL_ACCOUNT_ADMIN_PROMOTION_ENABLED=false 约束）", async () => {
     const email = "listed-signup@test.dev";
     await withAdminEmails(email, async () => {
       expect(await signUp(email)).toBe(200);
+      expect(await roleOf(email)).toBe("member");
+      await markEmailVerified(email);
+      expect(await signIn(email)).toBe(200);
       expect(await roleOf(email)).toBe("admin");
     });
   });
@@ -144,6 +160,8 @@ describe("注册时自动提权（databaseHooks.user.create.after）", () => {
     const email = "unlisted-signup@test.dev";
     // 部署缺省的名单形态（vitest pin ""）——不套 withAdminEmails
     expect(await signUp(email)).toBe(200);
+    await markEmailVerified(email);
+    expect(await signIn(email)).toBe(200);
     expect(await roleOf(email)).toBe("member");
   });
 });
@@ -151,10 +169,11 @@ describe("注册时自动提权（databaseHooks.user.create.after）", () => {
 // ============ B. 登录自动提权（session.create.after） ============
 
 describe("登录时自动提权（databaseHooks.session.create.after）", () => {
-  it("账号先存在、后加进名单：下一次登录即 admin", async () => {
+  it("账号先存在（已验证）、后加进名单：下一次登录即 admin", async () => {
     const email = "later-listed@test.dev";
     // 先以空名单注册 ⇒ member
     expect(await signUp(email)).toBe(200);
+    await markEmailVerified(email);
     expect(await roleOf(email)).toBe("member");
 
     // 后加名单 → 登录（会话创建）触发提权
@@ -164,10 +183,39 @@ describe("登录时自动提权（databaseHooks.session.create.after）", () => 
     });
   });
 
-  it("同一账号再次登录（已在名单内、已是 admin）⇒ 仍是 admin（重复登录零写操作）", async () => {
+  it("P0 回归：changeEmail 改为未验证的 ADMIN_EMAILS 地址后重新登录 ⇒ 仍为 member", async () => {
+    const originalEmail = "attacker-orig@test.dev";
+    const targetAdminEmail = "victim-admin@test.dev";
+    expect(await signUp(originalEmail)).toBe(200);
+    const userId = await userIdOf(originalEmail);
+    const cookie = sessionCookie(await createSession(userId));
+
+    // 通过 updateEmailWithoutVerification 把未验证目标邮箱立即写库
+    const res = await selfFetch("http://localhost/api/auth/change-email", {
+      method: "POST",
+      headers: {
+        Origin: ORIGIN,
+        "Content-Type": "application/json",
+        Cookie: cookie,
+      },
+      body: JSON.stringify({ newEmail: targetAdminEmail }),
+    });
+    expect(res.status).toBe(200);
+    await res.text();
+
+    // 确认邮箱已变更但未验证，再以目标邮箱登录 → 绝不可被提权
+    await withAdminEmails(targetAdminEmail, async () => {
+      expect(await signIn(targetAdminEmail)).toBe(200);
+      expect(await roleOf(targetAdminEmail)).toBe("member");
+    });
+  });
+
+  it("同一账号再次登录（已在名单内、已验证、已是 admin）⇒ 仍是 admin（重复登录零写操作）", async () => {
     const email = "repeat-login@test.dev";
     await withAdminEmails(email, async () => {
       expect(await signUp(email)).toBe(200);
+      await markEmailVerified(email);
+      expect(await signIn(email)).toBe(200);
       expect(await roleOf(email)).toBe("admin");
       expect(await signIn(email)).toBe(200);
       expect(await roleOf(email)).toBe("admin");
@@ -182,6 +230,8 @@ describe("只升不降", () => {
     const email = "never-demoted@test.dev";
     await withAdminEmails(email, async () => {
       expect(await signUp(email)).toBe(200);
+      await markEmailVerified(email);
+      expect(await signIn(email)).toBe(200);
       expect(await roleOf(email)).toBe("admin");
     });
 
@@ -190,10 +240,12 @@ describe("只升不降", () => {
     expect(await roleOf(email)).toBe("admin");
   });
 
-  it("人工降级为 member、名单仍在 ⇒ 下一次登录自动升回 admin", async () => {
+  it("人工降级为 member、名单仍在且邮箱已验证 ⇒ 下一次登录自动升回 admin", async () => {
     const email = "re-promoted@test.dev";
     await withAdminEmails(email, async () => {
       expect(await signUp(email)).toBe(200);
+      await markEmailVerified(email);
+      expect(await signIn(email)).toBe(200);
       expect(await roleOf(email)).toBe("admin");
     });
 

@@ -101,6 +101,10 @@ import type { RequestLogRecord } from "../../lib/billing";
 import { buildBillingEvent, sendBillingEvent } from "../../lib/billing-queue";
 import { enqueueUsageEvent } from "../../lib/usage-aggregation";
 import {
+  readJsonBodyWithIdleTimeout,
+  readTextBodyWithIdleTimeout,
+} from "./lib/body-timeout";
+import {
   createAnthropicUsageDetector,
   createResponsesUsageDetector,
   wrapStreamWithSettlement,
@@ -111,91 +115,8 @@ import type { SseFrameTransform } from "../../providers/sse-pipe";
 // 跳过（多候选保留 failover），单候选/全部 openai → 400 fail-closed（不静默丢上下文）。
 const THREAD_REQUIRES_ANTHROPIC =
   "message threads (thread field) require an Anthropic-protocol upstream; this route forwards to an OpenAI-compatible upstream and cannot reconstruct server-side thread state. Disable message threads in the client or configure an Anthropic-dialect provider.";
-
-// U7：非流式上游 body 读取的空闲超时（TTFB 超时只保护响应头前；body 中途停顿由
-// 本 helper 兜底）。逐 chunk 重置计时，超时 → 取消上游读并抛错（调用方按上游错误处理）。
-async function readJsonBodyWithIdleTimeout(
-  resp: Response,
-  timeoutMs: number | undefined,
-): Promise<unknown> {
-  if (timeoutMs === undefined || resp.body === null) {
-    return resp.json();
-  }
-  const reader = resp.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const timer = setTimeout(() => {
-      void reader.cancel(new Error("idle timeout")).catch(() => {});
-    }, timeoutMs);
-    let result: ReadableStreamReadResult<Uint8Array>;
-    try {
-      result = await reader.read();
-    } finally {
-      clearTimeout(timer);
-    }
-    if (result.done) {
-      break;
-    }
-    chunks.push(result.value);
-    total += result.value.length;
-  }
-  const buffer = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    buffer.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return JSON.parse(new TextDecoder().decode(buffer));
-}
-
-// 批次 3（verbatim 非流式，design §4.1 修订段）：上游体读一次**原文**，JSON.parse 由调用方
-// 仅用于用量提取与 model 反伪装判定——恒等映射时原始字节直返，不重序列化。与上面的
-// readJsonBodyWithIdleTimeout 同一套空闲超时循环（刻意复制而非抽公共函数：convert 路径
-// 逐字节零回归红线，本批次不碰它的实现）。
-// 边界 B（批次 4，灰度前必修）：idle 超时触发时 reader.cancel 会令挂起的 read 以 done 结束
-// —— 若不在此显式抛错，截断字节会被静默当完整体返回（合法前缀时甚至当 200 进缓存）。
-// 超时即抛，由调用方按 convert 同契约归一（502 + upstream_non_json_response + 明细错误行
-// + 不缓存）。
-async function readTextBodyWithIdleTimeout(
-  resp: Response,
-  timeoutMs: number | undefined,
-): Promise<string> {
-  if (timeoutMs === undefined || resp.body === null) {
-    return resp.text();
-  }
-  const reader = resp.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  let idleTimedOut = false;
-  for (;;) {
-    const timer = setTimeout(() => {
-      idleTimedOut = true;
-      void reader.cancel(new Error("idle timeout")).catch(() => {});
-    }, timeoutMs);
-    let result: ReadableStreamReadResult<Uint8Array>;
-    try {
-      result = await reader.read();
-    } finally {
-      clearTimeout(timer);
-    }
-    if (idleTimedOut) {
-      throw new Error("Upstream body idle timeout");
-    }
-    if (result.done) {
-      break;
-    }
-    chunks.push(result.value);
-    total += result.value.length;
-  }
-  const buffer = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    buffer.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return new TextDecoder().decode(buffer);
-}
+const RESUMPTION_REQUIRES_ANTHROPIC =
+  "resumable messages (resumption field) require an Anthropic-protocol upstream; this route forwards to an OpenAI-compatible upstream and cannot resume server-side generation. Disable the resumption beta or configure an Anthropic-dialect provider.";
 
 const PATH_BY_KIND: Record<EndpointKind, string> = {
   chat: "/chat/completions",
@@ -219,6 +140,18 @@ export interface ProxyEndpointOptions<B = Record<string, unknown>> {
   kind?: EndpointKind;
   /** 入站协议 → 内部 OpenAI Chat 形态；默认恒等（chat/completions/embeddings 端点）。 */
   toInternal?: (body: B) => B;
+  /**
+   * 入口轻量原始请求校验（在路由与缓存评估之前执行；抛 AdapterError → 400）。
+   * 配合 deferToInternal 使用：例如 /v1/responses 入口统一执行 D7 无状态红线校验
+   * （assertStatelessResponsesBody），确保 verbatim/convert/404 全路径一致 400。
+   */
+  validateRawBody?: (body: B) => void;
+  /**
+   * 延迟执行 toInternal 与 max_tokens clamp：仅当候选实际走 convert 路径时才惰性求值并缓存。
+   * 仅对 /v1/responses 开启（避免 Codex 新 item 类型在入口误杀原生 Responses verbatim 上游）；
+   * 缺省 false（chat / anthropic 入口行为逐字节不变）。
+   */
+  deferToInternal?: boolean;
   /** 非流式出站协议转换（在 adapter.transformResponse 正向转换之后执行）；默认恒等。 */
   transformResponse?: (data: unknown, c: Context<AppEnv>) => unknown;
   /** 流式出站协议转换（字节级；R2.4 起仅 anthropic 上游 corner 路径使用，默认恒等）。
@@ -261,7 +194,7 @@ export interface ProxyEndpointOptions<B = Record<string, unknown>> {
   > & { protocol: import("../../lib/protocol-detect").Protocol };
 }
 
-interface ResolvedProvider {
+export interface ResolvedProvider {
   providerId: number;
   type: string;
   baseUrl: string;
@@ -321,7 +254,7 @@ function parseEnabledEndpoints<T extends ProviderEndpointRow & { id: number }>(
  * 两趟均按 id 升序保证确定性。多候选构成负载均衡池（哈希分配 + 故障转移）；
  * 单候选 = 现状单赢家行为（零回归）。
  */
-async function resolveCandidates(
+export async function resolveCandidates(
   db: Db,
   model: string,
   logger: Logger,
@@ -441,6 +374,8 @@ export function proxyRouteWithOptions(
           : options;
       const {
         toInternal,
+        validateRawBody,
+        deferToInternal = false,
         transformResponse,
         transformStream,
         streamConsumer,
@@ -449,8 +384,20 @@ export function proxyRouteWithOptions(
         inboundFace,
       } = eff;
       const rawBody = c.req.valid("json") as Record<string, unknown>;
-      // 入站协议 → 内部 OpenAI Chat 形态（P1；缓存键仍以原始入站 body 为准，协议隔离由 cachePrefix 负责）
-      const body = toInternal ? toInternal(rawBody) : rawBody;
+      if (validateRawBody !== undefined) {
+        try {
+          validateRawBody(rawBody);
+        } catch (error) {
+          if (error instanceof AdapterError) {
+            return c.json({ error: { message: error.message } }, 400);
+          }
+          throw error;
+        }
+      }
+      // 入站协议 → 内部 OpenAI Chat 形态（P1；缓存键仍以原始入站 body 为准，协议隔离由 cachePrefix 负责）。
+      // deferToInternal=true（仅 /v1/responses）时跳过入口转换，延迟至命中 convert 候选再惰性执行，
+      // 避免 Codex 新 item 类型在到达原生 Responses verbatim 上游前被 400 误杀。
+      const body = !deferToInternal && toInternal ? toInternal(rawBody) : rawBody;
       const model = typeof body["model"] === "string" ? body["model"] : "";
       // 计费/记录/缓存统一使用剥离 `[1m]` 后缀的模型名（PRD R1.3）；上游名保留后缀由适配器负责
       const billingModel = strip1mSuffix(model);
@@ -560,97 +507,98 @@ export function proxyRouteWithOptions(
       const multiCandidate = candidates.length > 1;
 
       // 09-01-stg-glm-ccswitch-fix + U6 + O3c（09-11-kv-ops-optimization）：模型级 max_tokens
-      // 上限（models.max_output_tokens，NULL ≡ 不限）。O3c 常量权威 + 慢路径（design.md §3.1）：
-      //   快路径：常量已知且（索求 ≤ 常量 或 省略或 不限）→ 直接用常量做 cap，0 KV / 0 D1。
-      //     省略场景 clampMaxTokens 按常量注入 max_tokens（U6 兜底，防 adapter 缺省注入
-      //     超 cap 的事故形态复活）—— 常量不仅是跳过条件，也是执行值。
-      //   慢路径：索求 > 常量 或 不在常量 → KV（cacheTtl:60）→ miss → D1 权威 → waitUntil 写回。
-      //   契约（2026-09-16 用户裁决）：cap 升调即时生效（索求超常量者走慢路径见 D1 新值）；
-      //     cap 降调对「索求 ≤ 常量」客户端需重新生成常量 + 部署（慢路径客户端即时生效）。
-      //   **慢路径查询失败 → 拒绝**（fail-closed——不知道 cap 就放行会让 09-01 事故形态复活；
-      //   D1 抖动瞬时，请求可重试）。KV 读失败 → 降级 D1（KV 抖动不 fail-closed）。
-      // clamp 在 buildRequest 前统一执行（全部 adapter/协议生效，含 Responses 的
-      // max_completion_tokens 与 anthropic 转换后的 max_tokens）。
-      // 档位化（09-16）：cap = BASE × MULT × 档位（env [vars] 烘焙；缺省 8192 × 2）
-      const constCapLookup = modelCapFor(
-        billingModel,
-        parsePositiveInt(ENV.MODELCAP_BASE_TOKENS, DEFAULT_MODELCAP_BASE_TOKENS),
-        parsePositiveInt(ENV.MODELCAP_MULTIPLIER, DEFAULT_MODELCAP_MULTIPLIER),
-      );
-      const constCapKnown = constCapLookup.known;
-      const constCap = constCapLookup.cap;
-      const requestedMax = maxRequestedTokens(internalReq.body);
-      const fastPath =
-        constCapKnown &&
-        (constCap === null || requestedMax === undefined || requestedMax <= constCap);
+      // 上限（models.max_output_tokens，NULL ≡ 不限）。抽为内部辅助函数以便 deferToInternal
+      // 在首次命中 convert 候选时惰性执行（非 deferToInternal 入口仍立即执行，行为逐字节不变）。
+      const applyOutputCapToInternalBody = async (): Promise<Response | null> => {
+        const constCapLookup = modelCapFor(
+          billingModel,
+          parsePositiveInt(ENV.MODELCAP_BASE_TOKENS, DEFAULT_MODELCAP_BASE_TOKENS),
+          parsePositiveInt(ENV.MODELCAP_MULTIPLIER, DEFAULT_MODELCAP_MULTIPLIER),
+        );
+        const constCapKnown = constCapLookup.known;
+        const constCap = constCapLookup.cap;
+        const requestedMax = maxRequestedTokens(internalReq.body);
+        const fastPath =
+          constCapKnown &&
+          (constCap === null || requestedMax === undefined || requestedMax <= constCap);
 
-      let maxOutputTokens: number | undefined;
-      if (fastPath) {
-        // 快路径：常量即 cap（clampMaxTokens 对「≤ cap / 省略 / cap 无效」均正确）
-        maxOutputTokens = constCap ?? undefined;
-      } else {
-        try {
-          const capCacheKey = `modelcap:${billingModel}`;
-          let cachedCap: string | null = null;
+        let maxOutputTokens: number | undefined;
+        if (fastPath) {
+          // 快路径：常量即 cap（clampMaxTokens 对「≤ cap / 省略 / cap 无效」均正确）
+          maxOutputTokens = constCap ?? undefined;
+        } else {
           try {
-            cachedCap = await CACHE_KV.get(capCacheKey, {
-              cacheTtl: MODEL_CAP_CACHE_TTL_SECONDS,
-            });
-          } catch {
-            // KV 抖动 → 降级 D1（缓存只是加速层，D1 是权威）
-          }
-          if (cachedCap !== null) {
-            maxOutputTokens = cachedCap === "null" ? undefined : Number(cachedCap);
-            if (cachedCap !== "null" && !Number.isFinite(maxOutputTokens)) {
-              // 损坏值（非我方写入格式）→ 按 miss 处理：走 D1 覆盖
-              cachedCap = null;
+            const capCacheKey = `modelcap:${billingModel}`;
+            let cachedCap: string | null = null;
+            try {
+              cachedCap = await CACHE_KV.get(capCacheKey, {
+                cacheTtl: MODEL_CAP_CACHE_TTL_SECONDS,
+              });
+            } catch {
+              // KV 抖动 → 降级 D1（缓存只是加速层，D1 是权威）
             }
-          }
-          if (cachedCap === null) {
-            const modelRow = await db
-              .select({ cap: models.maxOutputTokens })
-              .from(models)
-              .where(eq(models.model, billingModel))
-              .limit(1);
-            const cap = modelRow[0]?.cap ?? null;
-            maxOutputTokens = cap ?? undefined;
-            // 写回缓存（含 null=不限，避免每请求确认"不限"）；失败仅影响加速层
-            executionCtx.waitUntil(
-              CACHE_KV.put(capCacheKey, cap === null ? "null" : String(cap), {
-                expirationTtl: MODEL_CAP_CACHE_TTL_SECONDS,
-              }).catch(() => {}),
+            if (cachedCap !== null) {
+              maxOutputTokens = cachedCap === "null" ? undefined : Number(cachedCap);
+              if (cachedCap !== "null" && !Number.isFinite(maxOutputTokens)) {
+                // 损坏值（非我方写入格式）→ 按 miss 处理：走 D1 覆盖
+                cachedCap = null;
+              }
+            }
+            if (cachedCap === null) {
+              const modelRow = await db
+                .select({ cap: models.maxOutputTokens })
+                .from(models)
+                .where(eq(models.model, billingModel))
+                .limit(1);
+              const cap = modelRow[0]?.cap ?? null;
+              maxOutputTokens = cap ?? undefined;
+              // 写回缓存（含 null=不限，避免每请求确认"不限"）；失败仅影响加速层
+              executionCtx.waitUntil(
+                CACHE_KV.put(capCacheKey, cap === null ? "null" : String(cap), {
+                  expirationTtl: MODEL_CAP_CACHE_TTL_SECONDS,
+                }).catch(() => {}),
+              );
+            }
+          } catch (error) {
+            logger.error("model_cap_query_failed", {
+              model: billingModel,
+              error: error instanceof Error ? error.message : String(error),
+            });
+            const capFailLog: RequestLogRecord = {
+              requestId,
+              userId: auth.user.id,
+              keyId: auth.key.id,
+              providerId: null,
+              model: billingModel,
+              status: "error",
+              latencyMs: Date.now() - startTime,
+            };
+            await recordRequestLog(db, capFailLog);
+            return c.json(
+              { error: { message: "Model configuration temporarily unavailable. Please retry." } },
+              500,
             );
           }
-        } catch (error) {
-          logger.error("model_cap_query_failed", {
-            model: billingModel,
-            error: error instanceof Error ? error.message : String(error),
-          });
-          const capFailLog: RequestLogRecord = {
-            requestId,
-            userId: auth.user.id,
-            keyId: auth.key.id,
-            providerId: null,
-            model: billingModel,
-            status: "error",
-            latencyMs: Date.now() - startTime,
-          };
-          await recordRequestLog(db, capFailLog);
-          return c.json(
-            { error: { message: "Model configuration temporarily unavailable. Please retry." } },
-            500,
-          );
         }
-      }
-      if (maxOutputTokens !== undefined) {
-        const clamped = clampMaxTokens(internalReq.body, maxOutputTokens);
-        if (clamped.clamped || clamped.defaulted) {
-          logger.warn(clamped.clamped ? "max_tokens_clamped" : "max_tokens_defaulted", {
-            model: billingModel,
-            ...(clamped.from !== undefined ? { from: clamped.from } : {}),
-            to: clamped.to,
-          });
-          internalReq.body = clamped.body;
+        if (maxOutputTokens !== undefined) {
+          const clamped = clampMaxTokens(internalReq.body, maxOutputTokens);
+          if (clamped.clamped || clamped.defaulted) {
+            logger.warn(clamped.clamped ? "max_tokens_clamped" : "max_tokens_defaulted", {
+              model: billingModel,
+              ...(clamped.from !== undefined ? { from: clamped.from } : {}),
+              to: clamped.to,
+            });
+            internalReq.body = clamped.body;
+          }
+        }
+        return null;
+      };
+
+      let convertPrepared = !deferToInternal;
+      if (!deferToInternal) {
+        const capErrResp = await applyOutputCapToInternalBody();
+        if (capErrResp !== null) {
+          return capErrResp;
         }
       }
 
@@ -744,8 +692,9 @@ export function proxyRouteWithOptions(
         verbatimRaw?: string;
         verbatimHeaders?: Record<string, string>;
       } | null = null;
-      // 分支 3：是否有候选因 thread 只能走 anthropic 方言而被跳过（全部跳过 → 400）。
+      // 分支 3 / A-P0-3：是否有候选因 thread 或 resumption 只能走 anthropic 方言而被跳过（全部跳过 → 400）。
       let threadRejected = false;
+      let resumptionRejected = false;
       for (let i = 0; i < attempts.length; i++) {
         // i < attempts.length，索引必在界内（越界为不可达防御）
         const cand = atOrThrow(attempts, i, "attempts");
@@ -789,6 +738,18 @@ export function proxyRouteWithOptions(
             continue;
           }
           return c.json({ error: { message: THREAD_REQUIRES_ANTHROPIC } }, 400);
+        }
+        // A-P0-3：Resumable Messages 令牌只能由 anthropic 方言上游承载，openai 方言显式 400 fail-closed
+        if (rawBody["resumption"] !== undefined && endpoint.dialect === "openai") {
+          if (multiCandidate) {
+            resumptionRejected = true;
+            logger.warn("resumption_requires_anthropic_upstream", {
+              providerId: cand.providerId,
+              model: billingModel,
+            });
+            continue;
+          }
+          return c.json({ error: { message: RESUMPTION_REQUIRES_ANTHROPIC } }, 400);
         }
 
         // 适配器按**端点方言**选（design §3 行 1；dialect 二值与现 ProviderType 同构）
@@ -880,6 +841,16 @@ export function proxyRouteWithOptions(
         };
         let upstreamReq: UpstreamRequest;
         try {
+          if (!useVerbatim && !convertPrepared) {
+            if (toInternal !== undefined) {
+              internalReq.body = toInternal(rawBody);
+            }
+            const capErrResp = await applyOutputCapToInternalBody();
+            if (capErrResp !== null) {
+              return capErrResp;
+            }
+            convertPrepared = true;
+          }
           // D2 分派（批次 3）：verbatim ⇒ 开集体 + 7 项注入（verbatimRequest，URL = 该面端点）；
           // convert ⇒ adapter.buildRequest 现路径逐字节不变（design §4.2）。
           upstreamReq = useVerbatim
@@ -1048,9 +1019,12 @@ export function proxyRouteWithOptions(
         break;
       }
 
-      // 分支 3：全部候选都因 thread 需要 anthropic 方言而被跳过 → 400 fail-closed。
+      // 分支 3 / A-P0-3：全部候选都因 thread 或 resumption 需要 anthropic 方言而被跳过 → 400 fail-closed。
       if (threadRejected) {
         return c.json({ error: { message: THREAD_REQUIRES_ANTHROPIC } }, 400);
+      }
+      if (resumptionRejected) {
+        return c.json({ error: { message: RESUMPTION_REQUIRES_ANTHROPIC } }, 400);
       }
 
       // 全部尝试失败（网络/超时/5xx/429 转移后仍失败）：返回最后一次尝试的真实错误（错误消息伪装）

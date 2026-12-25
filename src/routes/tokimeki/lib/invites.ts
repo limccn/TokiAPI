@@ -145,8 +145,24 @@ export async function createInvite(params: CreateInviteParams): Promise<CreatedI
   if (row === undefined) {
     throw new Error("failed to create tokimeki invite");
   }
-  const origin = params.origin.replace(/\/+$/u, "");
-  return { row, code, url: `${origin}/#t-${code}` };
+  return { row, code, url: buildInviteShareUrls(params.origin, code).webUrl };
+}
+
+/**
+ * Capability URLs derived from one invite code.
+ *
+ * The code lives only in the fragment: it is never sent in a server path,
+ * query, or log. The attach page renders/downloads the QR client-side.
+ */
+export function buildInviteShareUrls(
+  origin: string,
+  code: string,
+): { webUrl: string; attachPageUrl: string } {
+  const base = origin.replace(/\/+$/u, "");
+  return {
+    webUrl: `${base}/#t-${code}`,
+    attachPageUrl: `${base}/tokimeki/attach#t-${code}`,
+  };
 }
 
 /** Resolve an invite by plaintext code without leaking existence details. */

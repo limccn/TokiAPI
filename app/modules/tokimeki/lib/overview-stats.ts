@@ -1,5 +1,6 @@
 // Overview counters for /meki. Kept pure so the active/total semantics are testable.
 import type { InviteSummaryOutput, TokimekiTokenRecord } from "../types";
+import { tokenStatus } from "./token-status";
 
 export interface OverviewCounts {
   readonly total: number;
@@ -21,6 +22,6 @@ export function countTokens(
 ): OverviewCounts {
   return {
     total: items.length,
-    active: items.filter((item) => new Date(item.expiresAt).getTime() > now).length,
+    active: items.filter((item) => tokenStatus(item, now) === "active").length,
   };
 }

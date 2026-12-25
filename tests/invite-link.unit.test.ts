@@ -40,8 +40,8 @@ describe("toInviteCode（邀请码输入框清洗：字母数字、≤10 位）"
 
 describe("buildInviteLink（AC48 判据：剪贴板字符串本身）", () => {
   it("{origin}/register?invite={CODE}，码与行内展示逐字一致", () => {
-    expect(buildInviteLink("ABC123DEFG", "https://platform.lmlh.net")).toBe(
-      "https://platform.lmlh.net/register?invite=ABC123DEFG",
+    expect(buildInviteLink("ABC123DEFG", "https://platform.example.com")).toBe(
+      "https://platform.example.com/register?invite=ABC123DEFG",
     );
     expect(buildInviteLink("ABC123DEFG", "http://localhost:5173")).toBe(
       "http://localhost:5173/register?invite=ABC123DEFG",

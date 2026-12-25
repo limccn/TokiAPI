@@ -161,7 +161,7 @@ describe("usage 缓存 token 提取", () => {
     expect(parseOpenAiUsage({ id: "x", choices: [] })).toBeNull();
   });
 
-  it("Anthropic 非流式：cache_read_input_tokens → cachedTokens（写入量留在输入内按普通计）", () => {
+  it("Anthropic 非流式：三段互不相交输入计数归一为 OpenAI-inclusive（cache_creation 按普通输入计）", () => {
     const usage = anthropicAdapter.parseUsage({
       usage: {
         input_tokens: 10,
@@ -170,17 +170,42 @@ describe("usage 缓存 token 提取", () => {
         cache_creation_input_tokens: 6,
       },
     });
-    expect(usage).toEqual({ promptTokens: 10, completionTokens: 5, cachedTokens: 4 });
+    // promptTokens = 10 (uncached) + 6 (cache_creation) + 4 (cache_read) = 20；cachedTokens = 4
+    expect(usage).toEqual({ promptTokens: 20, completionTokens: 5, cachedTokens: 4 });
   });
 
-  it("Anthropic 非流式：仅 cache_creation（缓存写入）→ cachedTokens undefined", () => {
+  it("P1 回归：Anthropic cache_read > input_tokens 时 calcCost 不得钳制归零漏收费用", () => {
+    const usage = anthropicAdapter.parseUsage({
+      usage: {
+        input_tokens: 100,
+        output_tokens: 50,
+        cache_read_input_tokens: 5000,
+        cache_creation_input_tokens: 200,
+      },
+    });
+    expect(usage).toEqual({ promptTokens: 5300, completionTokens: 50, cachedTokens: 5000 });
+    if (!usage) {
+      throw new Error("expected parsed Anthropic usage");
+    }
+    const cost = calcCost(usage, {
+      inputPriceShort: 3,
+      inputPriceLong: 6,
+      inputPriceCached: 0.3,
+      outputPriceShort: 15,
+      outputPriceLong: 30,
+    });
+    // uncachedInput = 100 + 200 = 300 @ $3/M；cached = 5000 @ $0.3/M；output = 50 @ $15/M
+    expect(cost).toBeCloseTo((300 * 3 + 5000 * 0.3 + 50 * 15) / 1_000_000, 12);
+  });
+
+  it("Anthropic 非流式：仅 cache_creation（缓存写入）→ 计入 promptTokens、cachedTokens undefined", () => {
     const usage = anthropicAdapter.parseUsage({
       usage: { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens: 6 },
     });
-    expect(usage).toEqual({ promptTokens: 10, completionTokens: 5, cachedTokens: undefined });
+    expect(usage).toEqual({ promptTokens: 16, completionTokens: 5, cachedTokens: undefined });
   });
 
-  it("Anthropic 流式尾包：message_start 的 cache_read 进入 usage.prompt_tokens_details", async () => {
+  it("Anthropic 流式尾包：message_start 的 cache_read/cache_creation 归一进入 usage", async () => {
     const transformed = anthropicAdapter.transformStreamToOpenAI(
       sseBody([
         'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_1","model":"claude-x","usage":{"input_tokens":10,"cache_read_input_tokens":4,"cache_creation_input_tokens":6}}}',
@@ -194,7 +219,7 @@ describe("usage 缓存 token 提取", () => {
     // 最后一个 data 块为 usage 尾包（[DONE] 终止符已被跳过）
     const tail = chunks[chunks.length - 1];
     expect(tail).toBeDefined();
-    expect(parseOpenAiUsage(tail)).toEqual({ promptTokens: 10, completionTokens: 5, cachedTokens: 4 });
+    expect(parseOpenAiUsage(tail)).toEqual({ promptTokens: 20, completionTokens: 5, cachedTokens: 4 });
   });
 
   it("Anthropic 流式尾包：无缓存读取时不带 prompt_tokens_details", async () => {

@@ -40,6 +40,12 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: SPA smoke check
+        run: node scripts/verify-spa.mjs
+
+      - name: UI component tests
+        run: npm run test:ui
+
       - name: Test
         run: npm test -- --maxWorkers=2
 

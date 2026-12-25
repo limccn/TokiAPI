@@ -44,6 +44,7 @@ import { runTokimekiCleanup } from "./routes/tokimeki/lib/invites";
 import { anonHostHandler } from "./routes/tokimeki/procedures/anon-host";
 import { attachHandler } from "./routes/tokimeki/public/attach";
 import { attachCliHandler } from "./routes/tokimeki/public/attach-cli";
+import { hostInviteHandler } from "./routes/tokimeki/public/host-invite";
 import { wsHandler } from "./routes/tokimeki/public/ws";
 import { toUnifiedErrorBody } from "./lib/error-format";
 import { logger } from "./lib/logger";
@@ -154,6 +155,8 @@ app.post("/api/tokimeki/attach/cli", attachCliHandler);
 app.get("/api/tokimeki/ws", wsHandler);
 // 匿名 host 签发（11-18-tokimeki-getting-started）：公开、独立限流、无会话。
 app.post("/api/tokimeki/anon-host", anonHostHandler);
+// Host JWT 分享 invite（0.1.12 CLI）：签名验证在 handler 内完成，无会话。
+app.post("/api/tokimeki/host/invite", hostInviteHandler);
 
 // 管理面 API：全部要求会话
 app.use("/api/*", requireSession());

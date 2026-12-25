@@ -8,7 +8,11 @@ import { createDb } from "../../../db";
 import { platformBaseUrl } from "../../../lib/domains";
 import { generateReadableCode } from "../../../lib/namespace";
 import { generateWordSlug } from "../../../lib/word-slug";
-import { createInvite, DEFAULT_INVITE_TTL_SECONDS } from "../lib/invites";
+import {
+  buildInviteShareUrls,
+  createInvite,
+  DEFAULT_INVITE_TTL_SECONDS,
+} from "../lib/invites";
 import {
   parseAnonHostTtl,
   readTokimekiJwtConfig,
@@ -67,13 +71,18 @@ export async function anonHostHandler(c: Context<AppEnv>): Promise<Response> {
     expiresAt: signed.expiresAt,
   });
 
+  const share = buildInviteShareUrls(origin, invite.code);
   c.header("Cache-Control", "no-store");
   return c.json({
     success: true as const,
     token: signed.token,
     namespace,
     session,
+    // inviteUrl is kept for pre-0.1.12 clients; webUrl/attachPageUrl are the
+    // 0.1.12 share contract.
     inviteUrl: invite.url,
+    webUrl: share.webUrl,
+    attachPageUrl: share.attachPageUrl,
     expiresAt: new Date(signed.expiresAt * 1000).toISOString(),
   });
 }

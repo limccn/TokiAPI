@@ -7,6 +7,7 @@ import type { AppEnv } from "../../types";
 import { gatewayAuth } from "../../middleware/gateway-auth";
 import { createErrorAdaptMiddleware } from "../../lib/error-adapt";
 import { proxyRouteWithOptions } from "../v1/proxy";
+import { registerCountTokensRoute } from "../v1/count-tokens";
 import { anthropicProxyOptions } from "./options";
 
 const app = new Hono<AppEnv>();
@@ -14,6 +15,8 @@ const app = new Hono<AppEnv>();
 app.use("*", createErrorAdaptMiddleware({ format: "anthropic" }));
 app.use("*", gatewayAuth());
 
+registerCountTokensRoute(app, "/v1/messages/count_tokens");
+registerCountTokensRoute(app, "/messages/count_tokens");
 proxyRouteWithOptions(app, "/v1/messages", anthropicProxyOptions);
 proxyRouteWithOptions(app, "/messages", anthropicProxyOptions);
 

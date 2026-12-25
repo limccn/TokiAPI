@@ -645,6 +645,81 @@ async function runBranch2(key) {
     JSON.stringify(msgs210) === JSON.stringify([{ role: "user", content: "probe-2.10" }]),
     JSON.stringify(msgs210),
   );
+
+  // 2.11 P0-1 惰性 toInternal：verbatim Responses 收到未知未来 item → 200 原样透传；convert 仍 400
+  const res211v = await responsesRequest(key, "protocol-responses-verbatim", [
+    { type: "future_codex_item", payload: { v: 1 } },
+    { role: "user", content: "probe-2.11" },
+  ]);
+  const up211 = await lastUpstream(MOCK_STRICT, "/openai/v1/responses");
+  check(
+    "2.11 verbatim 未知未来 item → 200 透传（不被 toInternal 误杀）",
+    res211v.status === 200 && up211?.body?.input?.[0]?.type === "future_codex_item",
+    `status=${res211v.status} firstType=${up211?.body?.input?.[0]?.type}`,
+  );
+  const res211c = await responsesRequest(key, "protocol-openai-strict", [
+    { type: "future_codex_item", payload: { v: 1 } },
+    { role: "user", content: "probe-2.11-convert" },
+  ]);
+  check(
+    "2.11 convert 未知未来 item → 仍 fail-closed 400",
+    res211c.status === 400 && res211c.text.includes("future_codex_item"),
+    `status=${res211c.status} body=${res211c.text.slice(0, 160)}`,
+  );
+
+  // 2.12 P0-2 + P0-3：convert 新配对 item + compaction/configuration_update/item_reference + assistant output_text 回放
+  const res212 = await responsesRequest(key, "protocol-openai-strict", [
+    { type: "compaction", id: "cmp_1", encrypted_content: "enc" },
+    { type: "configuration_update", reasoning: { effort: "high" } },
+    { type: "item_reference", id: "msg_ref" },
+    { type: "shell_call", call_id: "sh_1", action: { commands: ["ls"] } },
+    { type: "shell_call_output", call_id: "sh_1", output: "ok" },
+    { type: "local_shell_call", call_id: "lsh_1", action: { command: ["pwd"] } },
+    { type: "apply_patch_call", call_id: "ap_1", operation: { type: "update_file" } },
+    {
+      type: "message",
+      role: "assistant",
+      content: [{ type: "output_text", text: "prior-assistant-reply", annotations: [] }],
+    },
+    { role: "user", content: "probe-2.12" },
+  ]);
+  const msgs212 = messagesOf(
+    await lastUpstream(MOCK_STRICT, "/openai/v1/chat/completions"),
+  );
+  check(
+    "2.12 convert 新 item 降级 + output_text 历史回放 → 200",
+    res212.status === 200,
+    `status=${res212.status} body=${res212.text.slice(0, 160)}`,
+  );
+  check(
+    "2.12 assistant output_text 完整保留且无孤儿 tool",
+    JSON.stringify(msgs212) ===
+      JSON.stringify([
+        { role: "assistant", content: "prior-assistant-reply" },
+        { role: "user", content: "probe-2.12" },
+      ]),
+    JSON.stringify(msgs212),
+  );
+
+  // 2.13 P1-2：verbatim 路径孤儿 shell_call / apply_patch_call → 经严格 mock 200（注入合成 *_output）
+  const res213 = await responsesRequest(key, "protocol-responses-verbatim", [
+    { type: "shell_call", call_id: "sh_orphan_live", action: { commands: ["echo hi"] } },
+    { type: "apply_patch_call", call_id: "ap_orphan_live", operation: { type: "update_file" } },
+    { role: "user", content: "probe-2.13" },
+  ]);
+  const up213 = await lastUpstream(MOCK_STRICT, "/openai/v1/responses");
+  const input213 = Array.isArray(up213?.body?.input) ? up213.body.input : [];
+  check(
+    "2.13 verbatim 孤儿 shell_call/apply_patch_call → 严格上游 200",
+    res213.status === 200,
+    `status=${res213.status} body=${res213.text.slice(0, 160)}`,
+  );
+  check(
+    "2.13 注入对应合成 shell_call_output 与 apply_patch_call_output",
+    input213.some((x) => x?.type === "shell_call_output" && x?.call_id === "sh_orphan_live") &&
+      input213.some((x) => x?.type === "apply_patch_call_output" && x?.call_id === "ap_orphan_live"),
+    JSON.stringify(input213),
+  );
 }
 
 async function runBranch1(key) {
@@ -870,6 +945,108 @@ async function runBranch3(key) {
     "3.4 anthropic 候选收到 thread",
     JSON.stringify(up34?.body?.thread) === JSON.stringify(thread),
     JSON.stringify(up34?.body ?? null),
+  );
+
+  // 3.5 A-P0-1：POST /v1/messages/count_tokens & /anthropic/v1/messages/count_tokens 透传
+  const ctBeta = "token-counting-2024-11-01";
+  const res35a = await api("/v1/messages/count_tokens", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "anthropic-beta": ctBeta },
+    body: { model: "protocol-anthropic-verbatim", messages: [{ role: "user", content: "hi" }] },
+  });
+  const up35a = await lastUpstream(MOCK_LENIENT, "/anthropic/v1/messages/count_tokens");
+  check(
+    "3.5 /v1/messages/count_tokens → 200 {input_tokens:321} + beta 转发",
+    res35a.status === 200 &&
+      res35a.json?.input_tokens === 321 &&
+      up35a?.headers?.["anthropic-beta"] === ctBeta,
+    `status=${res35a.status} json=${JSON.stringify(res35a.json)} beta=${up35a?.headers?.["anthropic-beta"]}`,
+  );
+  const res35b = await api("/anthropic/v1/messages/count_tokens", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}` },
+    body: { model: "protocol-anthropic", messages: [{ role: "user", content: "hi" }] },
+  });
+  check(
+    "3.5 /anthropic/v1/messages/count_tokens → 200 {input_tokens:321}",
+    res35b.status === 200 && res35b.json?.input_tokens === 321,
+    `status=${res35b.status} json=${JSON.stringify(res35b.json)}`,
+  );
+
+  // 3.6 D1：仅 openai 候选 → count_tokens 返回 Anthropic 形态 404 not_found_error
+  const res36 = await api("/v1/messages/count_tokens", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}` },
+    body: { model: "protocol-openai-thread", messages: [{ role: "user", content: "hi" }] },
+  });
+  check(
+    "3.6 count_tokens 仅 openai 候选 → Anthropic 404 not_found_error",
+    res36.status === 404 &&
+      res36.json?.type === "error" &&
+      res36.json?.error?.type === "not_found_error",
+    `status=${res36.status} body=${res36.text.slice(0, 160)}`,
+  );
+
+  // 3.7 A-P0-2 + A-P1-3 + A-P1-4：convert 路径打 openai 上游（服务端工具过滤 + tool_choice 降级 + effort 映射 + running 前缀）
+  const res37 = await anthropicRequest(key, "protocol-openai-thread", {
+    tools: [
+      { type: "web_search_20250305", name: "web_search", max_uses: 3 },
+      { type: "wait_20261101", name: "wait", max_wait_seconds: 600 },
+      { type: "custom", name: "read_file", input_schema: { type: "object", properties: {} } },
+    ],
+    tool_choice: { type: "tool", name: "web_search" },
+    output_config: { effort: "max" },
+    messages: [
+      {
+        role: "assistant",
+        content: [{ type: "tool_use", id: "toolu_run_1", name: "read_file", input: {} }],
+      },
+      {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: "toolu_run_1", status: "running", content: "still busy" }],
+      },
+    ],
+  });
+  const up37 = await lastUpstream(MOCK_LENIENT, "/openai/v1/chat/completions");
+  check(
+    "3.7 convert 打 openai（服务端工具过滤/effort/running）→ 200",
+    res37.status === 200,
+    `status=${res37.status} body=${res37.text.slice(0, 160)}`,
+  );
+  check(
+    "3.7 上游仅剩 read_file、tool_choice=auto、reasoning_effort=high、tool 前缀 [tool still running]",
+    up37?.body?.tools?.length === 1 &&
+      up37?.body?.tools?.[0]?.function?.name === "read_file" &&
+      up37?.body?.tool_choice === "auto" &&
+      up37?.body?.reasoning_effort === "high" &&
+      up37?.body?.messages?.some((m) => m?.role === "tool" && m?.content === "[tool still running] still busy"),
+    JSON.stringify(up37?.body ?? null),
+  );
+
+  // 3.8 A-P0-3：Resumable Messages（anthropic convert 透传 + stop_details/incomplete_content 回写；openai → 400）
+  const resumption = { token: "res_live_01" };
+  const res38a = await anthropicRequest(
+    key,
+    "protocol-anthropic",
+    { resumption },
+    { "anthropic-beta": "resumption-2026-10-08" },
+  );
+  const up38a = await lastUpstream(MOCK_LENIENT, "/anthropic/v1/messages");
+  check(
+    "3.8 anthropic convert resumption → 200 + stop_details/incomplete_content 回写",
+    res38a.status === 200 &&
+      JSON.stringify(up38a?.body?.resumption) === JSON.stringify(resumption) &&
+      res38a.json?.stop_details?.resumption?.token === "res_mock_next" &&
+      Array.isArray(res38a.json?.incomplete_content),
+    `status=${res38a.status} json=${res38a.text.slice(0, 200)}`,
+  );
+  const res38b = await anthropicRequest(key, "protocol-openai-thread", { resumption });
+  check(
+    "3.8 openai + resumption → Anthropic 400 fail-closed",
+    res38b.status === 400 &&
+      res38b.json?.type === "error" &&
+      res38b.text.includes("resumable messages"),
+    `status=${res38b.status} body=${res38b.text.slice(0, 160)}`,
   );
 }
 

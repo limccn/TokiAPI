@@ -272,15 +272,15 @@ describe("AC9 十项保真：verbatim 非流式 anthropic 面逐项原样（§4.
     expect(body["context_management"]).toEqual({ edits: [] });
   });
 
-  it("计费同源：usage 提取自原始体（100/50），余额按价表扣减", async () => {
-    expect(event.promptTokens).toBe(100);
+  it("计费同源：usage 提取自原始体（100+7+42=149 / 50），余额按价表扣减", async () => {
+    expect(event.promptTokens).toBe(149);
     expect(event.completionTokens).toBe(50);
-    // 夹具带 cache_read=42（保真项⑤的判别值）⇒ 期望费用按真实结算公式分档：
-    // (cached×缓存价 + 非缓存输入×输入价 + 输出×输出价)/1e6 = (42×0.0375+58×0.15+50×0.6)/1e6
+    // 夹具带 input_tokens=100、cache_creation=7、cache_read=42（Anthropic 三段互不相交）⇒
+    // uncached = 100 + 7 = 107 按普通输入价，cached = 42 按缓存价，输出 50 按输出价
     const cached = 42;
     const expectedCost =
       (cached * (INPUT_PRICE / 4) +
-        (100 - cached) * INPUT_PRICE +
+        (100 + 7) * INPUT_PRICE +
         50 * OUTPUT_PRICE) /
       1e6;
     expect(await getBalance(fidelityUserId)).toBeCloseTo(10 - expectedCost, 10);

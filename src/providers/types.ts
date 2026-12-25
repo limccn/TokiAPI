@@ -26,6 +26,8 @@ export interface InternalRequest {
     thread?: unknown;
     /** Claude Code auto mode 服务端评审请求字段：convert 路径逐字写回 anthropic 上游。 */
     safeguards?: unknown;
+    /** Anthropic Resumable Messages（2026-12-22 beta，resumption-2026-10-08）：convert 路径逐字写回 anthropic 上游。 */
+    resumption?: unknown;
   };
   /**
    * 客户端 `anthropic-beta` 请求头（逐字，不解析；仅 anthropic 方言上游注入）。

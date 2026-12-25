@@ -60,6 +60,8 @@ describe("POST /api/tokimeki/anon-host", () => {
         namespace: string;
         session: string;
         inviteUrl: string;
+        webUrl: string;
+        attachPageUrl: string;
         expiresAt: string;
       };
       expect(body.success).toBe(true);
@@ -67,6 +69,10 @@ describe("POST /api/tokimeki/anon-host", () => {
       expect(body.session).toBe(`${body.namespace}.${body.session.split(".")[1]}`);
       expect(body.session.split(".")[1]).toMatch(/^[a-z]{3,8}-[a-z]{3,8}$/u);
       expect(body.inviteUrl).toMatch(/#t-[2356789abcdefghjkmnpqrstuvwxyz]{16}$/u);
+      expect(body.webUrl).toBe(body.inviteUrl);
+      expect(body.attachPageUrl).toMatch(
+        /\/tokimeki\/attach#t-[2356789abcdefghjkmnpqrstuvwxyz]{16}$/u,
+      );
       expect(new Date(body.expiresAt).toISOString()).toBe(body.expiresAt);
 
       const payload = decodePayload(body.token);

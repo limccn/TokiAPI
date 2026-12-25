@@ -245,6 +245,41 @@ describe("sanitizeResponsesInput（Responses verbatim 面）", () => {
     expect(result[1]?.["call_id"]).toBe("call_1");
     expect(result[1]?.["output"]).toBe("recovered");
   });
+
+  it("P1-2：custom_tool_call / shell_call / local_shell_call / apply_patch_call 孤儿清理与组内 FIFO", () => {
+    const { logger, warnings } = captureLogger();
+    const input = [
+      // 完整配对：零改动
+      { type: "custom_tool_call", call_id: "ct_ok", name: "apply_patch", input: "diff" },
+      { type: "custom_tool_call_output", call_id: "ct_ok", output: "applied" },
+      // 孤儿 shell_call → 注入 shell_call_output
+      { type: "shell_call", call_id: "sh_orphan", action: { commands: ["ls"] } },
+      // 孤儿 local_shell_call_output → 丢弃
+      { type: "local_shell_call_output", call_id: "lsh_stale", output: "stale" },
+      // 孤儿 apply_patch_call → 注入 apply_patch_call_output
+      { type: "apply_patch_call", call_id: "ap_orphan", operation: { type: "update_file" } },
+      // 不同组空 call_id 互不串组
+      { type: "custom_tool_call", call_id: "", name: "run", input: "a" },
+      { type: "shell_call", call_id: "", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "", output: "/app" },
+      { type: "custom_tool_call_output", call_id: "", output: "done" },
+    ];
+    const result = sanitizeResponsesInput(input, logger) as Array<Record<string, unknown>>;
+    expect(result).toEqual([
+      { type: "custom_tool_call", call_id: "ct_ok", name: "apply_patch", input: "diff" },
+      { type: "custom_tool_call_output", call_id: "ct_ok", output: "applied" },
+      { type: "shell_call", call_id: "sh_orphan", action: { commands: ["ls"] } },
+      { type: "shell_call_output", call_id: "sh_orphan", output: SYNTHETIC },
+      { type: "apply_patch_call", call_id: "ap_orphan", operation: { type: "update_file" } },
+      { type: "apply_patch_call_output", call_id: "ap_orphan", output: SYNTHETIC },
+      { type: "custom_tool_call", call_id: "call_1", name: "run", input: "a" },
+      { type: "shell_call", call_id: "call_2", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "call_2", output: "/app" },
+      { type: "custom_tool_call_output", call_id: "call_1", output: "done" },
+    ]);
+    expect(warnings).toContain("orphan_responses_call_synthesized");
+    expect(warnings).toContain("orphan_responses_output_dropped");
+  });
 });
 
 describe("/v1/chat/completions 入站卫生（路由级）", () => {

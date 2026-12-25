@@ -40,12 +40,12 @@ interface DomainConfig {
 
 /** 两套线上形态的**夹具配置**（stg 脚手架拆除后保留：分流断言的判别力靠两套域名两两不等）。 */
 const PROD: DomainConfig = {
-  apiDomain: "api.lmlh.net",
-  betterAuthUrl: "https://platform.lmlh.net",
+  apiDomain: "api.example.com",
+  betterAuthUrl: "https://platform.example.com",
 };
 const STG: DomainConfig = {
-  apiDomain: "stg-api.lmlh.net",
-  betterAuthUrl: "https://stg-platform.lmlh.net",
+  apiDomain: "stg-api.example.com",
+  betterAuthUrl: "https://stg-platform.example.com",
 };
 /**
  * **本地 dev 的真实形态**（不是 `withSplitDisabled`）：本地 `.dev.vars` 可给 `API_DOMAIN`
@@ -53,7 +53,7 @@ const STG: DomainConfig = {
  * 这一套配置是环回例外存在的原因，也是它必须覆盖**下发路径**的原因（见 AC-B9 的环回用例）。
  */
 const LOCAL_DEV: DomainConfig = {
-  apiDomain: "api.lmlh.net",
+  apiDomain: "api.example.com",
   betterAuthUrl: "http://localhost:5173",
 };
 
@@ -75,15 +75,15 @@ describe("R-B8 未配置 API_DOMAIN ⇒ 分流整体关闭", () => {
   it("任意 host 上的 /v1、/api/*、SPA 路径都不被重定向（与今日完全一致）", async () => {
     await withSplitDisabled(async () => {
       // api 域这个名字本身不特殊（未配置就是未配置）——不能因为 host 长得像 api 域就分流
-      const api = await fetchManual("https://api.lmlh.net/api/keys");
+      const api = await fetchManual("https://api.example.com/api/keys");
       expect(redirectTarget(api)).toBeNull();
       expect(api.status).toBe(401); // requireSession
 
-      const v1 = await fetchManual("https://api.lmlh.net/v1/models");
+      const v1 = await fetchManual("https://api.example.com/v1/models");
       expect(redirectTarget(v1)).toBeNull();
       expect(v1.status).toBe(401); // gatewayAuth
 
-      const spa = await fetchManual("https://platform.lmlh.net/usage");
+      const spa = await fetchManual("https://platform.example.com/usage");
       expect(redirectTarget(spa)).toBeNull();
       expect(spa.status).toBe(200); // ASSETS 回退 index.html
     });
@@ -95,11 +95,11 @@ describe("R-B8 未配置 API_DOMAIN ⇒ 分流整体关闭", () => {
 describe("AC-B1/B2 api 域：放行 API 面、越界回管理台域", () => {
   it("AC-B1 /v1/* 与 /anthropic/* 到达业务处理（非重定向）", async () => {
     await withDomains(PROD, async () => {
-      const models = await fetchManual("https://api.lmlh.net/v1/models");
+      const models = await fetchManual("https://api.example.com/v1/models");
       expect(redirectTarget(models)).toBeNull();
       expect(models.status).toBe(401); // 无网关 key：业务侧鉴权，不是重定向
 
-      const anthropic = await fetchManual("https://api.lmlh.net/anthropic/v1/messages", {
+      const anthropic = await fetchManual("https://api.example.com/anthropic/v1/messages", {
         method: "POST",
       });
       expect(redirectTarget(anthropic)).toBeNull();
@@ -109,29 +109,29 @@ describe("AC-B1/B2 api 域：放行 API 面、越界回管理台域", () => {
 
   it("AC-B2 根路径与 /api/* 越界 ⇒ 301 到管理台域（path + query 原样保留）", async () => {
     await withDomains(PROD, async () => {
-      const root = await fetchManual("https://api.lmlh.net/");
+      const root = await fetchManual("https://api.example.com/");
       expect(root.status).toBe(301);
-      expect(root.headers.get("Location")).toBe("https://platform.lmlh.net/");
+      expect(root.headers.get("Location")).toBe("https://platform.example.com/");
 
-      const api = await fetchManual("https://api.lmlh.net/api/keys?limit=1&offset=2");
+      const api = await fetchManual("https://api.example.com/api/keys?limit=1&offset=2");
       expect(api.status).toBe(301);
       expect(api.headers.get("Location")).toBe(
-        "https://platform.lmlh.net/api/keys?limit=1&offset=2",
+        "https://platform.example.com/api/keys?limit=1&offset=2",
       );
     });
   });
 
   it("AC-B2 任意 SPA 路径（深链）同样越界 ⇒ 301 到管理台域", async () => {
     await withDomains(PROD, async () => {
-      const res = await fetchManual("https://api.lmlh.net/keys");
+      const res = await fetchManual("https://api.example.com/keys");
       expect(res.status).toBe(301);
-      expect(res.headers.get("Location")).toBe("https://platform.lmlh.net/keys");
+      expect(res.headers.get("Location")).toBe("https://platform.example.com/keys");
     });
   });
 
   it("R-B12 /api/health 在 api 域上放行（刻意例外：Worker 存活探针）", async () => {
     await withDomains(PROD, async () => {
-      const res = await fetchManual("https://api.lmlh.net/api/health");
+      const res = await fetchManual("https://api.example.com/api/health");
       expect(redirectTarget(res)).toBeNull();
       expect(res.status).toBe(200);
     });
@@ -145,10 +145,10 @@ describe("AC-B3/B4/B5 管理台域：放行管理面与 SPA、API 面去 api 域
     const paths = ["/api/keys", "/api/health", "/usage", "/keys"];
     for (const path of paths) {
       const today = await withSplitDisabled(() =>
-        fetchManual(`https://platform.lmlh.net${path}`),
+        fetchManual(`https://platform.example.com${path}`),
       );
       const split = await withDomains(PROD, () =>
-        fetchManual(`https://platform.lmlh.net${path}`),
+        fetchManual(`https://platform.example.com${path}`),
       );
       expect(redirectTarget(split), `${path} 不应被重定向`).toBeNull();
       expect({ path, status: split.status }).toEqual({ path, status: today.status });
@@ -157,43 +157,43 @@ describe("AC-B3/B4/B5 管理台域：放行管理面与 SPA、API 面去 api 域
 
   it("AC-B3 /api/health 在管理台域返回 200", async () => {
     await withDomains(PROD, async () => {
-      const res = await fetchManual("https://platform.lmlh.net/api/health");
+      const res = await fetchManual("https://platform.example.com/api/health");
       expect(res.status).toBe(200);
     });
   });
 
   it("AC-B4 /v1/* 与 /anthropic* ⇒ 301 到 api 域（path + query 保留）", async () => {
     await withDomains(PROD, async () => {
-      const v1 = await fetchManual("https://platform.lmlh.net/v1/models");
+      const v1 = await fetchManual("https://platform.example.com/v1/models");
       expect(v1.status).toBe(301);
-      expect(v1.headers.get("Location")).toBe("https://api.lmlh.net/v1/models");
+      expect(v1.headers.get("Location")).toBe("https://api.example.com/v1/models");
 
       const anthropic = await fetchManual(
-        "https://platform.lmlh.net/anthropic/v1/messages?beta=1",
+        "https://platform.example.com/anthropic/v1/messages?beta=1",
       );
       expect(anthropic.status).toBe(301);
       expect(anthropic.headers.get("Location")).toBe(
-        "https://api.lmlh.net/anthropic/v1/messages?beta=1",
+        "https://api.example.com/anthropic/v1/messages?beta=1",
       );
     });
   });
 
   it("AC-B5 非 GET/HEAD ⇒ 308（301 会把 POST 降级为 GET 并丢弃 body）", async () => {
     await withDomains(PROD, async () => {
-      const post = await fetchManual("https://platform.lmlh.net/v1/chat/completions", {
+      const post = await fetchManual("https://platform.example.com/v1/chat/completions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ model: "gpt-5.6-sol", messages: [] }),
       });
       expect(post.status).toBe(308);
-      expect(post.headers.get("Location")).toBe("https://api.lmlh.net/v1/chat/completions");
+      expect(post.headers.get("Location")).toBe("https://api.example.com/v1/chat/completions");
 
       // 成对断言的判别性 = 同一条路径只因方法不同就换状态码（否则"永远是 308"也能骗过上面那条）
-      const get = await fetchManual("https://platform.lmlh.net/v1/chat/completions");
+      const get = await fetchManual("https://platform.example.com/v1/chat/completions");
       expect(get.status).toBe(301);
-      expect(get.headers.get("Location")).toBe("https://api.lmlh.net/v1/chat/completions");
+      expect(get.headers.get("Location")).toBe("https://api.example.com/v1/chat/completions");
 
-      const head = await fetchManual("https://platform.lmlh.net/v1/models", { method: "HEAD" });
+      const head = await fetchManual("https://platform.example.com/v1/models", { method: "HEAD" });
       expect(head.status).toBe(301);
     });
   });
@@ -201,49 +201,49 @@ describe("AC-B3/B4/B5 管理台域：放行管理面与 SPA、API 面去 api 域
 
 // ============================================================ 别名 / 旧域转发（AC-B7）
 //
-// 旧域 router.lmlh.net / stg-router.lmlh.net 已于 2026-10-16 退役（route 摘除 + DNS 删除）。
+// 旧域 router.example.com / stg-router.example.com 已于 2026-10-16 退役（route 摘除 + DNS 删除）。
 // 下面用例把它们作**合成夹具 host** 保留（fetchManual 自取响应，不走 DNS）——中间件的
 // 「未知 host 按路径转发」行为与任何具体域名无关，域名只提供判别力（两两不等）。
 
 describe("AC-B7 别名/旧域/无关 host 按路径转发（刻意行为）", () => {
-  it("stg 旧域 stg-router.lmlh.net（2026-10-16 已退役的合成夹具）：API 面 → stg-api，其余 → stg-platform", async () => {
+  it("stg 旧域 stg-router.example.com（2026-10-16 已退役的合成夹具）：API 面 → stg-api，其余 → stg-platform", async () => {
     await withDomains(STG, async () => {
-      const v1 = await fetchManual("https://stg-router.lmlh.net/v1/models");
+      const v1 = await fetchManual("https://stg-router.example.com/v1/models");
       expect(v1.status).toBe(301);
-      expect(v1.headers.get("Location")).toBe("https://stg-api.lmlh.net/v1/models");
+      expect(v1.headers.get("Location")).toBe("https://stg-api.example.com/v1/models");
 
-      const login = await fetchManual("https://stg-router.lmlh.net/login");
+      const login = await fetchManual("https://stg-router.example.com/login");
       expect(login.status).toBe(301);
-      expect(login.headers.get("Location")).toBe("https://stg-platform.lmlh.net/login");
+      expect(login.headers.get("Location")).toBe("https://stg-platform.example.com/login");
 
-      const post = await fetchManual("https://stg-router.lmlh.net/v1/chat/completions", {
+      const post = await fetchManual("https://stg-router.example.com/v1/chat/completions", {
         method: "POST",
       });
       expect(post.status).toBe(308);
       expect(post.headers.get("Location")).toBe(
-        "https://stg-api.lmlh.net/v1/chat/completions",
+        "https://stg-api.example.com/v1/chat/completions",
       );
     });
   });
 
-  // prod 的旧域与 stg 同构（router.lmlh.net 为**夹具旧域**，2026-10-16 已退役）：
+  // prod 的旧域与 stg 同构（router.example.com 为**夹具旧域**，2026-10-16 已退役）：
   // 绑到本 Worker 的旧域名上，旧 base_url / 书签零改动继续可用
   // （poster 用 308 保住方法与 body；SDK 跟随重定向后拿到的仍是业务响应）。
-  it("prod 旧域 router.lmlh.net（2026-10-16 已退役的合成夹具）：API 面 → api，其余 → platform", async () => {
+  it("prod 旧域 router.example.com（2026-10-16 已退役的合成夹具）：API 面 → api，其余 → platform", async () => {
     await withDomains(PROD, async () => {
-      const v1 = await fetchManual("https://router.lmlh.net/v1/models");
+      const v1 = await fetchManual("https://router.example.com/v1/models");
       expect(v1.status).toBe(301);
-      expect(v1.headers.get("Location")).toBe("https://api.lmlh.net/v1/models");
+      expect(v1.headers.get("Location")).toBe("https://api.example.com/v1/models");
 
-      const login = await fetchManual("https://router.lmlh.net/login");
+      const login = await fetchManual("https://router.example.com/login");
       expect(login.status).toBe(301);
-      expect(login.headers.get("Location")).toBe("https://platform.lmlh.net/login");
+      expect(login.headers.get("Location")).toBe("https://platform.example.com/login");
 
-      const post = await fetchManual("https://router.lmlh.net/v1/chat/completions", {
+      const post = await fetchManual("https://router.example.com/v1/chat/completions", {
         method: "POST",
       });
       expect(post.status).toBe(308);
-      expect(post.headers.get("Location")).toBe("https://api.lmlh.net/v1/chat/completions");
+      expect(post.headers.get("Location")).toBe("https://api.example.com/v1/chat/completions");
     });
   });
 
@@ -251,17 +251,17 @@ describe("AC-B7 别名/旧域/无关 host 按路径转发（刻意行为）", ()
     await withDomains(STG, async () => {
       const v1 = await fetchManual("https://example.com/v1/models");
       expect(v1.status).toBe(301);
-      expect(v1.headers.get("Location")).toBe("https://stg-api.lmlh.net/v1/models");
+      expect(v1.headers.get("Location")).toBe("https://stg-api.example.com/v1/models");
 
       const login = await fetchManual("https://example.com/login");
       expect(login.status).toBe(301);
-      expect(login.headers.get("Location")).toBe("https://stg-platform.lmlh.net/login");
+      expect(login.headers.get("Location")).toBe("https://stg-platform.example.com/login");
     });
   });
 
   it("R-B12 别名域上的 /api/health 也放行（200）", async () => {
     await withDomains(STG, async () => {
-      const res = await fetchManual("https://stg-router.lmlh.net/api/health");
+      const res = await fetchManual("https://stg-router.example.com/api/health");
       expect(redirectTarget(res)).toBeNull();
       expect(res.status).toBe(200);
     });
@@ -273,10 +273,10 @@ describe("AC-B7 别名/旧域/无关 host 按路径转发（刻意行为）", ()
 describe("AC-B8 stg 分流可用（同一份代码、stg 的配置）", () => {
   it("两侧放行：stg-platform 的管理面 / stg-api 的 API 面", async () => {
     await withDomains(STG, async () => {
-      const health = await fetchManual("https://stg-platform.lmlh.net/api/health");
+      const health = await fetchManual("https://stg-platform.example.com/api/health");
       expect(health.status).toBe(200);
 
-      const models = await fetchManual("https://stg-api.lmlh.net/v1/models");
+      const models = await fetchManual("https://stg-api.example.com/v1/models");
       expect(redirectTarget(models)).toBeNull();
       expect(models.status).toBe(401);
     });
@@ -284,13 +284,13 @@ describe("AC-B8 stg 分流可用（同一份代码、stg 的配置）", () => {
 
   it("两侧越界 ⇒ 301 到**本环境**的对侧域（不得跳到 prod 域名）", async () => {
     await withDomains(STG, async () => {
-      const fromPlatform = await fetchManual("https://stg-platform.lmlh.net/v1/models");
+      const fromPlatform = await fetchManual("https://stg-platform.example.com/v1/models");
       expect(fromPlatform.status).toBe(301);
-      expect(fromPlatform.headers.get("Location")).toBe("https://stg-api.lmlh.net/v1/models");
+      expect(fromPlatform.headers.get("Location")).toBe("https://stg-api.example.com/v1/models");
 
-      const fromApi = await fetchManual("https://stg-api.lmlh.net/api/keys");
+      const fromApi = await fetchManual("https://stg-api.example.com/api/keys");
       expect(fromApi.status).toBe(301);
-      expect(fromApi.headers.get("Location")).toBe("https://stg-platform.lmlh.net/api/keys");
+      expect(fromApi.headers.get("Location")).toBe("https://stg-platform.example.com/api/keys");
     });
   });
 });
@@ -304,28 +304,28 @@ describe("AC-B9 同一份代码 + 两套配置 ⇒ 各自的目标域（判别�
       fetchManual("https://alias.example.test/v1/models"),
     );
 
-    expect(prod.headers.get("Location")).toBe("https://api.lmlh.net/v1/models");
-    expect(stg.headers.get("Location")).toBe("https://stg-api.lmlh.net/v1/models");
+    expect(prod.headers.get("Location")).toBe("https://api.example.com/v1/models");
+    expect(stg.headers.get("Location")).toBe("https://stg-api.example.com/v1/models");
     // 判别性：目标域**随配置变化**（写死 prod 域名的实现会让下一行变红）
     expect(prod.headers.get("Location")).not.toBe(stg.headers.get("Location"));
   });
 
   it("回管理台方向的越界（平台域上的 /v1）同样随配置变化", async () => {
     const prod = await withDomains(PROD, () =>
-      fetchManual("https://platform.lmlh.net/v1/models"),
+      fetchManual("https://platform.example.com/v1/models"),
     );
     const stg = await withDomains(STG, () =>
-      fetchManual("https://stg-platform.lmlh.net/v1/models"),
+      fetchManual("https://stg-platform.example.com/v1/models"),
     );
-    expect(prod.headers.get("Location")).toBe("https://api.lmlh.net/v1/models");
-    expect(stg.headers.get("Location")).toBe("https://stg-api.lmlh.net/v1/models");
+    expect(prod.headers.get("Location")).toBe("https://api.example.com/v1/models");
+    expect(stg.headers.get("Location")).toBe("https://stg-api.example.com/v1/models");
   });
 
   it("别名域的 SPA 路径 → 各自的平台域（另一个方向同样由配置派生）", async () => {
     const prod = await withDomains(PROD, () => fetchManual("https://alias.example.test/login"));
     const stg = await withDomains(STG, () => fetchManual("https://alias.example.test/login"));
-    expect(prod.headers.get("Location")).toBe("https://platform.lmlh.net/login");
-    expect(stg.headers.get("Location")).toBe("https://stg-platform.lmlh.net/login");
+    expect(prod.headers.get("Location")).toBe("https://platform.example.com/login");
+    expect(stg.headers.get("Location")).toBe("https://stg-platform.example.com/login");
   });
 });
 
@@ -352,11 +352,11 @@ describe("R-B8 后续 / X6 本地 dev：环回 host 永不被重定向", () => {
       withSwitch("API_DOMAIN", PROD.apiDomain, async () => {
         // 用 SPA 路径做判据：它若被分流就会 301 到平台域，而平台域此刻**不可知**
         // （BETTER_AUTH_URL 为空时 Better Auth 自身会报错，故不能用 /api/* 做探针）
-        const spa = await fetchManual("https://api.lmlh.net/usage");
+        const spa = await fetchManual("https://api.example.com/usage");
         expect(redirectTarget(spa), "平台域不可知时不得重定向").toBeNull();
         expect(spa.status).toBe(200);
 
-        const v1 = await fetchManual("https://api.lmlh.net/v1/models");
+        const v1 = await fetchManual("https://api.example.com/v1/models");
         expect(redirectTarget(v1)).toBeNull();
         expect(v1.status).toBe(401); // 网关鉴权（不依赖 Better Auth）仍然照常
       }),
@@ -366,14 +366,14 @@ describe("R-B8 后续 / X6 本地 dev：环回 host 永不被重定向", () => {
   it("`/v1alpha`、`/anthropicx` 不是 API 面 —— 两侧判据一致，不会形成重定向环", async () => {
     await withDomains(PROD, async () => {
       // 管理台域：不是 API 面 ⇒ 留在本地（前缀后无 `/` ⇒ ASSETS 回退 index.html）
-      const alpha = await fetchManual("https://platform.lmlh.net/v1alpha");
+      const alpha = await fetchManual("https://platform.example.com/v1alpha");
       expect(redirectTarget(alpha)).toBeNull();
       expect(alpha.status).toBe(200);
 
       // api 域：不是 API 面 ⇒ 去管理台域（若管理台域又判它是 API 面就会无限弹）
-      const onApi = await fetchManual("https://api.lmlh.net/anthropicx");
+      const onApi = await fetchManual("https://api.example.com/anthropicx");
       expect(onApi.status).toBe(301);
-      expect(onApi.headers.get("Location")).toBe("https://platform.lmlh.net/anthropicx");
+      expect(onApi.headers.get("Location")).toBe("https://platform.example.com/anthropicx");
     });
   });
 
@@ -381,7 +381,7 @@ describe("R-B8 后续 / X6 本地 dev：环回 host 永不被重定向", () => {
     await withDomains(PROD, async () => {
       // 刻意用裸 selfFetch（= fetch 缺省 follow）：api 域上的管理面路径 → 301 → 平台域 → 401。
       // 若是环（或目标域不可达），这里会抛错而不是拿到响应。
-      const followed = await selfFetch("https://api.lmlh.net/api/keys");
+      const followed = await selfFetch("https://api.example.com/api/keys");
       expect(redirectTarget(followed)).toBeNull();
       expect(followed.status).toBe(401);
     });
@@ -393,11 +393,11 @@ describe("R-B8 后续 / X6 本地 dev：环回 host 永不被重定向", () => {
 describe("R-B14/B15 GET /api/config 运行期下发", () => {
   it("prod 配置：apiBaseUrl 不带 /v1 后缀；**无会话也能读**（注册在 requireSession 之前）", async () => {
     await withDomains(PROD, async () => {
-      const res = await fetchManual("https://platform.lmlh.net/api/config");
+      const res = await fetchManual("https://platform.example.com/api/config");
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({
-        apiBaseUrl: "https://api.lmlh.net",
-        platformBaseUrl: "https://platform.lmlh.net",
+        apiBaseUrl: "https://api.example.com",
+        platformBaseUrl: "https://platform.example.com",
         // 11-06-sms-alicloud-auth：同样运行期下发；vitest pin SMS_AUTH_ENABLED="false"
         smsAuthEnabled: false,
         tokimekiEnabled: false,
@@ -408,10 +408,10 @@ describe("R-B14/B15 GET /api/config 运行期下发", () => {
 
   it("stg 配置：下发 stg 的两个域名", async () => {
     await withDomains(STG, async () => {
-      const res = await fetchManual("https://stg-platform.lmlh.net/api/config");
+      const res = await fetchManual("https://stg-platform.example.com/api/config");
       expect(await res.json()).toEqual({
-        apiBaseUrl: "https://stg-api.lmlh.net",
-        platformBaseUrl: "https://stg-platform.lmlh.net",
+        apiBaseUrl: "https://stg-api.example.com",
+        platformBaseUrl: "https://stg-platform.example.com",
         smsAuthEnabled: false,
         tokimekiEnabled: false,
         tokimekiRelayUrl: "",
@@ -465,17 +465,17 @@ describe("R-B14/B15 GET /api/config 运行期下发", () => {
       expect(onLoopback.status).toBe(200); // 中间件的环回例外放行，故这里必须能被服务
       expect(await onLoopback.json()).toEqual({
         apiBaseUrl: "http://localhost:5173", // 环回例外：本地能被服务的地址
-        platformBaseUrl: "https://platform.lmlh.net", // 无例外：BETTER_AUTH_URL 的 origin
+        platformBaseUrl: "https://platform.example.com", // 无例外：BETTER_AUTH_URL 的 origin
         smsAuthEnabled: false,
         tokimekiEnabled: false,
         tokimekiRelayUrl: "",
       });
 
-      const onPlatform = await fetchManual("https://platform.lmlh.net/api/config");
+      const onPlatform = await fetchManual("https://platform.example.com/api/config");
       expect(onPlatform.status).toBe(200);
       expect(await onPlatform.json()).toEqual({
-        apiBaseUrl: "https://api.lmlh.net",
-        platformBaseUrl: "https://platform.lmlh.net",
+        apiBaseUrl: "https://api.example.com",
+        platformBaseUrl: "https://platform.example.com",
         smsAuthEnabled: false,
         tokimekiEnabled: false,
         tokimekiRelayUrl: "",
@@ -485,9 +485,9 @@ describe("R-B14/B15 GET /api/config 运行期下发", () => {
 
   it("api 域上的 /api/config 属于越界 ⇒ 301 去管理台域（管理面不在 api 域）", async () => {
     await withDomains(PROD, async () => {
-      const res = await fetchManual("https://api.lmlh.net/api/config");
+      const res = await fetchManual("https://api.example.com/api/config");
       expect(res.status).toBe(301);
-      expect(res.headers.get("Location")).toBe("https://platform.lmlh.net/api/config");
+      expect(res.headers.get("Location")).toBe("https://platform.example.com/api/config");
     });
   });
 });

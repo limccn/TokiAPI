@@ -7,6 +7,7 @@
 import type { Logger } from "./logger";
 import type { TokenUsage } from "../providers/types";
 import { parseOpenAiUsage } from "../providers/openai";
+import { normalizeAnthropicInputTokens } from "../providers/anthropic";
 import {
   pipeSseStream,
   type SseEvent,
@@ -50,25 +51,36 @@ export function createAnthropicUsageDetector(): StreamUsageDetector {
           if (usage !== null && typeof usage === "object") {
             const u = usage as Record<string, unknown>;
             if (typeof u["input_tokens"] === "number") {
-              promptTokens = u["input_tokens"];
-            }
-            // H8：cache_read 与 cache_creation 都按缓存价计（上游同价），求和
-            if (typeof u["cache_read_input_tokens"] === "number") {
-              cachedTokens = u["cache_read_input_tokens"];
-            }
-            if (typeof u["cache_creation_input_tokens"] === "number") {
-              cachedTokens += u["cache_creation_input_tokens"];
+              const normalized = normalizeAnthropicInputTokens(
+                u["input_tokens"],
+                u["cache_read_input_tokens"],
+                u["cache_creation_input_tokens"],
+              );
+              promptTokens = normalized.promptTokens;
+              cachedTokens = normalized.cachedTokens ?? 0;
             }
           }
         }
       } else if (body["type"] === "message_delta") {
         // U1：output_tokens 是**累计值**（多块流——thinking+text/工具调用——每块停止都发一个
         // delta）；只取第一个会把计费定在首个块（如仅 thinking 部分）→ 持续取最新。
+        // A-P1-2：若 message_delta.usage 携带累计 input_tokens / 缓存计数（服务端工具 / 续传等），
+        // 以最新累计值覆盖 message_start 快照，避免少计。
         const usage = body["usage"];
         if (usage !== null && typeof usage === "object") {
-          const output = (usage as Record<string, unknown>)["output_tokens"];
+          const u = usage as Record<string, unknown>;
+          const output = u["output_tokens"];
           if (typeof output === "number") {
             completionTokens = output;
+          }
+          if (typeof u["input_tokens"] === "number") {
+            const normalized = normalizeAnthropicInputTokens(
+              u["input_tokens"],
+              u["cache_read_input_tokens"],
+              u["cache_creation_input_tokens"],
+            );
+            promptTokens = normalized.promptTokens;
+            cachedTokens = normalized.cachedTokens ?? 0;
           }
         }
       }

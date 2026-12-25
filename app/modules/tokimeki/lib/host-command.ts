@@ -3,7 +3,11 @@
 // Env order: relay -> token -> namespace -> session -> session token -> advanced.
 import type { ShellKind } from "./attach-command";
 
-/** Data-driven ACP catalog; add entries here to grow the hub without UI changes. */
+/**
+ * Data-driven ACP catalog; add entries here to grow the hub without UI changes.
+ * Kept in sync with `tokimeki/packages/cli/src/acp/catalog.ts`
+ * (14 applications plus `custom`).
+ */
 export const ACP_COMMANDS = [
   { id: "claude", label: "Claude Code", suffix: "tokimeki claude" },
   { id: "pi", label: "pi", suffix: "tokimeki pi" },
@@ -14,6 +18,11 @@ export const ACP_COMMANDS = [
   { id: "opencode", label: "OpenCode", suffix: "tokimeki run -- opencode" },
   { id: "goose", label: "Goose", suffix: "tokimeki run -- goose" },
   { id: "amp", label: "Amp", suffix: "tokimeki run -- amp" },
+  { id: "kimi", label: "Kimi Code", suffix: "tokimeki run -- kimi" },
+  { id: "qoder", label: "Qoder CLI", suffix: "tokimeki run -- qoder" },
+  { id: "codebuddy", label: "CodeBuddy Code", suffix: "tokimeki run -- codebuddy" },
+  { id: "zcode", label: "ZCode", suffix: "tokimeki run -- zcode" },
+  { id: "omp", label: "Oh My Pi", suffix: "tokimeki run -- omp" },
   { id: "custom", label: "Custom TUI command", suffix: "" },
 ] as const;
 
@@ -115,10 +124,10 @@ export type HostConfigInput = Omit<
   "shell" | "agent" | "customCommand" | "mode"
 >;
 
-/** Build the TOKIMEKI_CONFIG JSON envelope (v2) from the host inputs. */
+/** Build the portable TOKIMEKI_CONFIG JSON envelope (version 1). */
 export function buildHostConfigEnvelope(input: HostConfigInput): string {
   const envelope: Record<string, unknown> = {
-    v: 2,
+    version: 1,
     relayUrl: safe("relayUrl", input.relayUrl),
     token: safe("token", input.token),
     namespace: safe("namespace", input.namespace),
@@ -135,6 +144,24 @@ export function buildHostConfigEnvelope(input: HostConfigInput): string {
     envelope.windowTui = safe("windowTui", input.windowTui);
   }
   return JSON.stringify(envelope);
+}
+
+/**
+ * One line for `~/.tokimeki/credentials`:
+ * `namespace<TAB>token<TAB>relayUrl`.
+ *
+ * The CLI treats this file as authoritative; the line contains a Host JWT and
+ * must be copied/downloaded as a capability secret, never logged or prefilled
+ * into a URL.
+ */
+export function buildCredentialLine(
+  input: Pick<HostConfigInput, "relayUrl" | "token" | "namespace">,
+): string {
+  return [
+    safe("namespace", input.namespace),
+    safe("token", input.token),
+    safe("relayUrl", input.relayUrl),
+  ].join("\t");
 }
 
 function renderConfigCommand(

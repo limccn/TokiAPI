@@ -199,7 +199,7 @@ describe("createAnthropicUsageDetector", () => {
         event: "message_delta",
         data: { type: "message_delta", usage: { output_tokens: 30 } },
       }),
-    ).toEqual({ promptTokens: 200, completionTokens: 30, cachedTokens: 150 });
+    ).toEqual({ promptTokens: 350, completionTokens: 30, cachedTokens: 150 });
   });
   it("cache_read 为 0 → 不携带该字段", () => {
     const detector = createAnthropicUsageDetector();
@@ -267,7 +267,28 @@ describe("createAnthropicUsageDetector", () => {
       }),
     ).toEqual({ promptTokens: 200, completionTokens: 500 });
   });
-  it("cache_creation（H8）：cache_creation_input_tokens 与 cache_read 求和按缓存价", () => {
+  it("A-P1-2：message_delta 携带累计 input_tokens / 缓存计数时覆盖 message_start 快照", () => {
+    const detector = createAnthropicUsageDetector();
+    detector.feed({
+      event: "message_start",
+      data: { type: "message_start", message: { usage: { input_tokens: 200 } } },
+    });
+    expect(
+      detector.feed({
+        event: "message_delta",
+        data: {
+          type: "message_delta",
+          usage: {
+            input_tokens: 260,
+            cache_read_input_tokens: 100,
+            cache_creation_input_tokens: 40,
+            output_tokens: 85,
+          },
+        },
+      }),
+    ).toEqual({ promptTokens: 400, completionTokens: 85, cachedTokens: 100 });
+  });
+  it("cache_creation（P1 统一口径）：三段不相交计数之和为 promptTokens，仅 cache_read 按缓存价", () => {
     const detector = createAnthropicUsageDetector();
     detector.feed({
       event: "message_start",
@@ -287,7 +308,7 @@ describe("createAnthropicUsageDetector", () => {
         event: "message_delta",
         data: { type: "message_delta", usage: { output_tokens: 10 } },
       }),
-    ).toEqual({ promptTokens: 1000, completionTokens: 10, cachedTokens: 500 });
+    ).toEqual({ promptTokens: 1500, completionTokens: 10, cachedTokens: 300 });
   });
   it("snapshot（U2）：message_start 后即可快照（completionTokens 缺失 → 0，至少收 prompt 成本）", () => {
     const detector = createAnthropicUsageDetector();
@@ -300,7 +321,7 @@ describe("createAnthropicUsageDetector", () => {
       },
     });
     expect(detector.snapshot?.()).toEqual({
-      promptTokens: 200,
+      promptTokens: 350,
       completionTokens: 0,
       cachedTokens: 150,
     });
@@ -534,9 +555,9 @@ describe("wrapStreamWithSettlement", () => {
     await reader.read();
     await reader.cancel("client gone");
     expect(settle).toHaveBeenCalledTimes(1);
-    // U2：detected=null（缺 output_tokens）→ snapshot 兜底：prompt 成本必收
+    // U2：detected=null（缺 output_tokens）→ snapshot 兜底：prompt 成本必收（200 + 150 = 350）
     expect(settle).toHaveBeenCalledWith({
-      promptTokens: 200,
+      promptTokens: 350,
       completionTokens: 0,
       cachedTokens: 150,
     });
@@ -593,7 +614,7 @@ describe("wrapStreamWithSettlement", () => {
     );
     expect(settle).toHaveBeenCalledTimes(1);
     expect(settle).toHaveBeenCalledWith({
-      promptTokens: 200,
+      promptTokens: 350,
       completionTokens: 30,
       cachedTokens: 150,
     });

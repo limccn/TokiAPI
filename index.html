@@ -2,7 +2,12 @@
 <html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- interactive-widget: Chrome/Edge Android 108+ 默认 resizes-visual（软键盘只缩
+         visual viewport，贴底的 composer/发送按钮会被键盘盖住）；resizes-content 让 layout
+         viewport 随键盘收缩。WebKit 已于 2026-08 实现该键：未支持它的 Safari 版本会忽略并由
+         自身平移 visual viewport，已支持的版本同样收缩 layout viewport——两种路径都能让
+         composer 保持在键盘上方。 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
     <link rel="shortcut icon" href="/favicon.ico" />

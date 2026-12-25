@@ -125,6 +125,10 @@ function buildRequest(
     if (req.anthropicExtras.safeguards !== undefined) {
       anthropicBody["safeguards"] = req.anthropicExtras.safeguards;
     }
+    // A-P0-3（Resumable Messages）：resumption 字段逐字写回 anthropic 上游
+    if (req.anthropicExtras.resumption !== undefined) {
+      anthropicBody["resumption"] = req.anthropicExtras.resumption;
+    }
   }
 
   // R2：reasoning_effort → Anthropic effort 映射（Codex/OpenAI 协议侧思考深度；
@@ -141,11 +145,16 @@ function buildRequest(
   if (typeof effort === "string" && effort.length > 0 && mode !== "off") {
     if (mode === null || mode === undefined) {
       // H3：未配置 → 不映射（零变更契约，静默跳过）
-    } else if (req.anthropicExtras?.thinking !== undefined) {
-      // 显式 thinking 已含自身语义（客户端知道正确形态），effort 映射跳过
-      moduleLogger.warn("reasoning_effort_overridden_by_explicit_thinking", {
-        model: upstreamModel,
-      });
+    } else if (
+      req.anthropicExtras?.thinking !== undefined ||
+      req.anthropicExtras?.output_config !== undefined
+    ) {
+      // 显式 thinking 或 output_config 已由 R1 逐字透传（避免 A-P1-3 逆向映射重复覆盖 output_config）
+      if (req.anthropicExtras?.thinking !== undefined) {
+        moduleLogger.warn("reasoning_effort_overridden_by_explicit_thinking", {
+          model: upstreamModel,
+        });
+      }
     } else if (mode === "budget") {
       // budget 线只服务 R1 逐字透传的老上游场景，不做档位→预算换算（官方无数值）
       moduleLogger.warn("reasoning_effort_ignored_budget_mode", {
@@ -484,19 +493,33 @@ function convertToolChoice(toolChoice: unknown, toolCount: number): JsonObject |
 
 // ============ 非流式响应转换（Anthropic message → OpenAI chat.completion） ============
 
-/** stop_reason 映射（OpenAI finish_reason）。 */
+/** stop_reason 映射（OpenAI finish_reason；A-P1-1 / D3 锁定：pause_turn → stop + warn）。 */
 function mapFinishReason(stopReason: unknown): string | null {
   switch (stopReason) {
     case "end_turn":
     case "stop_sequence":
       return "stop";
     case "max_tokens":
+    case "model_context_window_exceeded":
       return "length";
     case "tool_use":
       return "tool_calls";
     case "refusal":
       return "refusal";
+    case "pause_turn":
+      moduleLogger.warn("anthropic_stop_reason_mapped", {
+        from: "pause_turn",
+        to: "stop",
+      });
+      return "stop";
     default:
+      if (typeof stopReason === "string" && stopReason.length > 0) {
+        moduleLogger.warn("anthropic_stop_reason_mapped", {
+          from: stopReason,
+          to: "stop",
+        });
+        return "stop";
+      }
       return null;
   }
 }
@@ -568,6 +591,13 @@ function transformResponse(body: unknown): unknown {
   if (message["safeguard_results"] !== undefined) {
     passthrough["safeguard_results"] = message["safeguard_results"];
   }
+  // A-P0-3（Resumable Messages）：保留 stop_details / incomplete_content 供非流式回写
+  if (message["stop_details"] !== undefined) {
+    passthrough["stop_details"] = message["stop_details"];
+  }
+  if (message["incomplete_content"] !== undefined) {
+    passthrough["incomplete_content"] = message["incomplete_content"];
+  }
   if (Object.keys(passthrough).length > 0) {
     result["_gateway_anthropic_passthrough"] = passthrough;
   }
@@ -579,6 +609,38 @@ function transformResponse(body: unknown): unknown {
     };
   }
   return result;
+}
+
+/**
+ * 将 Anthropic Messages API 的三段**互不相交**输入计数归一为 OpenAI-inclusive 的 TokenUsage：
+ *   - `input_tokens`：未命中缓存且未写缓存的输入 token
+ *   - `cache_creation_input_tokens`：缓存写入 token（本网关五列价表无单独写缓存列，计入未缓存输入按普通价收，避免误按 0.1x 缓存读价少收）
+ *   - `cache_read_input_tokens`：缓存命中读取 token（按 `inputPriceCached` 计费）
+ *
+ * 归一后 `promptTokens = input_tokens + cache_creation + cache_read`、`cachedTokens = cache_read`，
+ * 与 `calcCost`（`uncachedInput = promptTokens - cached`）完全对齐，避免 `cache_read > input_tokens` 时
+ * `uncachedInput` 被钳制为 0 而漏收全部缓存/未缓存输入费用。
+ */
+export function normalizeAnthropicInputTokens(
+  inputTokens: number,
+  cacheReadRaw: unknown,
+  cacheCreationRaw: unknown,
+): { promptTokens: number; cachedTokens?: number } {
+  const uncached = Number.isFinite(inputTokens) && inputTokens > 0 ? inputTokens : 0;
+  const cacheRead =
+    typeof cacheReadRaw === "number" && Number.isFinite(cacheReadRaw) && cacheReadRaw > 0
+      ? cacheReadRaw
+      : 0;
+  const cacheCreation =
+    typeof cacheCreationRaw === "number" &&
+    Number.isFinite(cacheCreationRaw) &&
+    cacheCreationRaw > 0
+      ? cacheCreationRaw
+      : 0;
+  return {
+    promptTokens: uncached + cacheCreation + cacheRead,
+    ...(cacheRead > 0 ? { cachedTokens: cacheRead } : {}),
+  };
 }
 
 // ============ 流式转换（Anthropic SSE → OpenAI chunk SSE） ============
@@ -652,12 +714,13 @@ export function createStreamToOpenAITransform(): SseFrameTransform {
           const u = usage as JsonObject;
           const input = u["input_tokens"];
           if (typeof input === "number") {
-            promptTokens = input;
-          }
-          // 缓存命中输入（流式在 message_start 上报 cache_read；写入量 cache_creation 留在输入内按普通计）
-          const cached = u["cache_read_input_tokens"];
-          if (typeof cached === "number") {
-            cachedTokens = cached;
+            const normalized = normalizeAnthropicInputTokens(
+              input,
+              u["cache_read_input_tokens"],
+              u["cache_creation_input_tokens"],
+            );
+            promptTokens = normalized.promptTokens;
+            cachedTokens = normalized.cachedTokens ?? null;
           }
         }
       }
@@ -836,15 +899,15 @@ export const anthropicAdapter: ProviderAdapter = {
     if (typeof prompt !== "number" || typeof completion !== "number") {
       return null;
     }
-    // 缓存命中输入（cache_read）；cache_creation（缓存写入）留在 input_tokens 内按普通输入计费。
-    const cachedRead = u["cache_read_input_tokens"];
+    const normalized = normalizeAnthropicInputTokens(
+      prompt,
+      u["cache_read_input_tokens"],
+      u["cache_creation_input_tokens"],
+    );
     return {
-      promptTokens: prompt,
+      promptTokens: normalized.promptTokens,
       completionTokens: completion,
-      cachedTokens:
-        typeof cachedRead === "number" && Number.isFinite(cachedRead) && cachedRead > 0
-          ? cachedRead
-          : undefined,
+      cachedTokens: normalized.cachedTokens,
     };
   },
 

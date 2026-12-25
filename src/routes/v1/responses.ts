@@ -8,6 +8,7 @@ import { AdapterError } from "../../providers/types";
 import type { AppEnv } from "../../types";
 import { logger as moduleLogger } from "../../lib/logger";
 import {
+  assertStatelessResponsesBody,
   buildInternalFromResponses,
   createStreamToResponsesTransform,
   parseIncludeReasoning,
@@ -48,6 +49,10 @@ function transformResponseWithModel(
 
 export const responsesProxyOptions: ProxyEndpointOptions = {
   inputSchema: responsesInputSchema,
+  // P0-1（12-24-codex-v0180-protocol-adaptation）：入口统一执行 D7 无状态红线校验，
+  // 而 toInternal 延迟至命中 convert 候选时惰性求值，避免 Codex 新 item 类型误杀原生 verbatim 上游。
+  validateRawBody: assertStatelessResponsesBody,
+  deferToInternal: true,
   toInternal: toInternalSafe,
   transformResponse: transformResponseWithModel,
   // R2.4 帧级转换：OpenAI 上游时在结算管线上消费同一批帧（主路径）；

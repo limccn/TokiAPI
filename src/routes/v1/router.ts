@@ -20,6 +20,7 @@ import { proxyRoute, proxyRouteWithOptions } from "./proxy";
 import { unifiedMessagesProxyOptions } from "./unified-messages";
 import { responsesProxyOptions } from "./responses";
 import { modelsRoute } from "./models";
+import { registerCountTokensRoute } from "./count-tokens";
 
 const app = new Hono<AppEnv>();
 
@@ -32,6 +33,8 @@ app.use(
     resolveFormat: (c) => (c.get("detectedProtocol") === "openai" ? null : "anthropic"),
   }),
 );
+// A-P0-1：/v1/messages/count_tokens 恒为 Anthropic 协议端点，错误形态与 /anthropic/* 一致（注册于 gatewayAuth 之前）
+app.use("/messages/count_tokens", createErrorAdaptMiddleware({ format: "anthropic" }));
 app.use("*", gatewayAuth());
 
 modelsRoute(app); // GET /models（仅鉴权）
@@ -39,6 +42,7 @@ modelsRoute(app); // GET /models（仅鉴权）
 proxyRoute(app, "chat"); // POST /chat/completions
 proxyRoute(app, "completions"); // POST /completions
 proxyRoute(app, "embeddings"); // POST /embeddings
+registerCountTokensRoute(app, "/messages/count_tokens"); // POST /messages/count_tokens（Anthropic count_tokens 透传）
 proxyRouteWithOptions(app, "/messages", unifiedMessagesProxyOptions); // POST /messages（双协议自动感知）
 proxyRouteWithOptions(app, "/responses", responsesProxyOptions); // POST /responses（OpenAI Responses API）
 

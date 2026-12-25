@@ -84,33 +84,34 @@ function validateToolPairs(messages) {
   return pending.size > 0 ? "assistant tool_calls not followed by tool messages" : null;
 }
 
-/** 严格校验 Responses input 的 function_call/output 全局配对（MOCK_STRICT_TOOL_PAIRS=1）。 */
+/** 严格校验 Responses input 的工具配对（MOCK_STRICT_TOOL_PAIRS=1，覆盖 5 组配对）。 */
 function validateResponsesInput(input) {
   if (!Array.isArray(input)) return null;
-  const calls = new Set();
-  const outputs = new Set();
-  for (const item of input) {
-    if (!item || typeof item !== "object") continue;
-    if (
-      item.type === "function_call" &&
-      typeof item.call_id === "string" &&
-      item.call_id.length > 0
-    ) {
-      calls.add(item.call_id);
+  const pairs = [
+    ["function_call", "function_call_output"],
+    ["custom_tool_call", "custom_tool_call_output"],
+    ["shell_call", "shell_call_output"],
+    ["local_shell_call", "local_shell_call_output"],
+    ["apply_patch_call", "apply_patch_call_output"],
+  ];
+  for (const [callType, outputType] of pairs) {
+    const calls = new Set();
+    const outputs = new Set();
+    for (const item of input) {
+      if (!item || typeof item !== "object") continue;
+      if (item.type === callType && typeof item.call_id === "string" && item.call_id.length > 0) {
+        calls.add(item.call_id);
+      }
+      if (item.type === outputType && typeof item.call_id === "string" && item.call_id.length > 0) {
+        outputs.add(item.call_id);
+      }
     }
-    if (
-      item.type === "function_call_output" &&
-      typeof item.call_id === "string" &&
-      item.call_id.length > 0
-    ) {
-      outputs.add(item.call_id);
+    for (const id of calls) {
+      if (!outputs.has(id)) return `${callType} without matching ${outputType}`;
     }
-  }
-  for (const id of calls) {
-    if (!outputs.has(id)) return "function_call without matching function_call_output";
-  }
-  for (const id of outputs) {
-    if (!calls.has(id)) return "function_call_output without matching function_call";
+    for (const id of outputs) {
+      if (!calls.has(id)) return `${outputType} without matching ${callType}`;
+    }
   }
   return null;
 }
@@ -367,6 +368,11 @@ const server = createServer(async (req, res) => {
       if (req.headers["x-api-key"] !== ANTHROPIC_KEY) {
         return sendJson(res, 401, { error: { message: "Mock upstream: invalid x-api-key" } });
       }
+      if (method === "POST" && path === "/anthropic/v1/messages/count_tokens") {
+        const body = await readJson(req);
+        record(req, body);
+        return sendJson(res, 200, { input_tokens: 321 });
+      }
       if (method === "POST" && path === "/anthropic/v1/messages") {
         const body = await readJson(req);
         record(req, body);
@@ -398,6 +404,13 @@ const server = createServer(async (req, res) => {
             response.safeguard_results = [
               { type: "safeguard_result", safeguard: "mock", result: "allow" },
             ];
+          }
+          // 请求带 resumption（Resumable Messages）→ 回带 stop_details 与 incomplete_content
+          if (body?.resumption !== undefined) {
+            response.stop_details = {
+              resumption: { type: "available", token: "res_mock_next" },
+            };
+            response.incomplete_content = [{ type: "text", text: "partial..." }];
           }
           return sendJson(res, 200, response);
         }

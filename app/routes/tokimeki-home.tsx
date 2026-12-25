@@ -12,16 +12,11 @@
 // createToken/createInvite, POST /api/tokimeki/attach/cli redemption, relay-url guard
 // and the disabled-tenant card. Deliberate simplifications: env-style commands only
 // (no Env/Config segment) and no windowTui input.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  Check,
-  ChevronDown,
-  Copy,
   ExternalLink,
   LayoutDashboard,
   LogIn,
-  Pencil,
-  RotateCcw,
 } from "lucide-react";
 import { Link, useLocation } from "react-router";
 import { useApiConfig } from "@/hooks/use-api-config";
@@ -43,9 +38,11 @@ import {
   parseAttachInput,
   resolveHostSessionName,
 } from "@/modules/tokimeki/lib/hub-input";
+import { TTL_OPTIONS, type TtlPreset } from "@/modules/tokimeki/lib/ttl-options";
 import { normalizeSessionSlug } from "@/modules/tokimeki/lib/session-input";
 import {
   ACP_COMMANDS,
+  buildCredentialLine,
   buildHostCommand,
   buildHostConfigEnvelope,
   type AgentKind,
@@ -68,12 +65,14 @@ import {
 } from "@/modules/tokimeki/lib/session-token";
 import { ApiError } from "@/lib/api";
 import { copyToClipboard } from "@/lib/clipboard";
+import { TOKIMEKI_GITHUB_URL } from "@/lib/site-links";
 import { cn } from "@/lib/utils";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Chip, CommandBlock } from "@/components/ui/command-block";
+import { GithubMark } from "@/components/ui/github-mark";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MiniSegment } from "@/components/ui/mini-segment";
@@ -83,206 +82,20 @@ import { Switch } from "@/components/ui/switch";
 
 type Step = 1 | 2 | 3;
 type Action = "host" | "attach";
-type TtlPreset = "1" | "8" | "24" | "168";
 
-const TTL_OPTIONS: ReadonlyArray<{ id: TtlPreset; label: string }> = [
-  { id: "1", label: "1h" },
-  { id: "8", label: "8h" },
-  { id: "24", label: "24h" },
-  { id: "168", label: "7d" },
-];
-
-const INSTALL_COMMAND = "npm install -g @limccn/tokimeki@latest";
-const SKIP_COOKIE = "tokimeki_skip_install";
-
-function agentLabel(agent: AgentKind): string {
-  return ACP_COMMANDS.find((entry) => entry.id === agent)?.label ?? agent;
-}
-
-function readSkipCookie(): boolean {
-  return document.cookie
-    .split(";")
-    .some((entry) => entry.trim() === `${SKIP_COOKIE}=1`);
-}
-
-function writeSkipCookie(enabled: boolean): void {
-  // ON keeps the flag for a year; OFF lets it lapse immediately.
-  document.cookie =
-    enabled === true
-      ? `${SKIP_COOKIE}=1; max-age=31536000; path=/; SameSite=Lax`
-      : `${SKIP_COOKIE}=; max-age=0; path=/; SameSite=Lax`;
-}
-
-interface HostOptions {
-  readonly passcode?: string;
-  readonly windowSize?: string;
-}
-
-interface HostResult {
-  readonly token: string;
-  readonly namespace: string;
-  readonly session: string;
-  readonly sessionToken: string;
-  readonly inviteUrl: string;
-  readonly expiresAt: string | null;
-  readonly anonymous: boolean;
-  readonly allowWeb: boolean;
-  readonly options: HostOptions;
-}
-
-interface AttachResult {
-  readonly session: string;
-  readonly token: string;
-  /** Absolute share URL for the browser-open shortcut; null on direct attach. */
-  readonly webUrl: string | null;
-  readonly mode: "viewer" | "listener";
-  readonly allowWeb: boolean;
-  readonly passcodeRequired: boolean;
-  readonly passcode?: string;
-  readonly expiresAt: string | null;
-}
-
-function CopyButton({ value, iconOnly = false }: { value: string; iconOnly?: boolean }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      aria-label={iconOnly ? "Copy" : undefined}
-      className={cn(iconOnly && "shrink-0")}
-      onClick={async () => {
-        setCopied(await copyToClipboard(value));
-        window.setTimeout(() => setCopied(false), 1200);
-      }}
-    >
-      {copied ? <Check /> : <Copy />}
-      {iconOnly ? null : copied ? "Copied" : "Copy"}
-    </Button>
-  );
-}
-
-/** Session-details quote row: fixed label / wrapping value / fixed Copy. */
-function CopyRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex min-w-0 items-center gap-2.5 rounded-r-md border-l-[3px] border-border bg-muted/60 px-3 py-1.5">
-      <span className="w-16 shrink-0 text-[11px] text-muted-foreground">{label}</span>
-      <code className="min-w-0 flex-1 break-all font-mono text-xs [overflow-wrap:anywhere]">
-        {value}
-      </code>
-      <CopyButton value={value} iconOnly />
-    </div>
-  );
-}
-
-/** Input disabled by default with fixed-width regenerate + edit-toggle buttons.
- *  `prefix` renders a fixed namespace segment inside the same control. */
-function EditableField({
-  id,
-  label,
-  value,
-  placeholder,
-  inputMode,
-  prefix,
-  onChange,
-  onRegenerate,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  placeholder?: string;
-  inputMode?: "numeric";
-  prefix?: string;
-  onChange: (value: string) => void;
-  onRegenerate: () => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const input = (
-    <Input
-      id={id}
-      value={value}
-      placeholder={placeholder}
-      inputMode={inputMode}
-      readOnly={!editing}
-      onChange={(event) => onChange(event.target.value)}
-      className={cn(
-        "min-w-0 flex-1 font-mono text-xs",
-        !editing && "bg-muted/50 text-muted-foreground",
-        prefix !== undefined &&
-          "h-full rounded-none border-0 bg-transparent shadow-none focus-visible:ring-0",
-      )}
-    />
-  );
-  return (
-    <div className="space-y-1">
-      <Label htmlFor={id} className="text-xs">{label}</Label>
-      <div className="flex items-center gap-2">
-        {prefix === undefined ? (
-          input
-        ) : (
-          <div
-            className={cn(
-              "flex h-9 min-w-0 flex-1 items-stretch overflow-hidden rounded-md border border-input focus-within:ring-2 focus-within:ring-ring",
-              !editing && "bg-muted/50",
-            )}
-          >
-            <span className="flex items-center border-r bg-muted/40 px-2 font-mono text-xs text-muted-foreground">
-              {prefix}.
-            </span>
-            {input}
-          </div>
-        )}
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          aria-label={`Regenerate ${label}`}
-          title="Regenerate"
-          onClick={onRegenerate}
-        >
-          <RotateCcw />
-        </Button>
-        <Button
-          type="button"
-          variant={editing ? "default" : "outline"}
-          size="icon"
-          aria-label={`${editing ? "Finish editing" : "Edit"} ${label}`}
-          title={editing ? "Finish editing" : "Edit"}
-          onClick={() => setEditing(!editing)}
-        >
-          {editing ? <Check /> : <Pencil />}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-/** Single-column collapsible option row; trailing slot sits on the summary line.
- *  标题前的 ▼/▲ 三角指示展开状态（group-open 旋转，无需受控 state）。 */
-function OptionSection({
-  title,
-  children,
-  trailing,
-}: {
-  title: string;
-  children: React.ReactNode;
-  trailing?: React.ReactNode;
-}) {
-  return (
-    <details className="group rounded-lg border">
-      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 text-sm font-medium [&::-webkit-details-marker]:hidden">
-        <ChevronDown
-          aria-hidden="true"
-          className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
-        />
-        {title}
-        <span className="flex-1" />
-        {trailing}
-      </summary>
-      <div className="space-y-3 border-t px-3 py-3">{children}</div>
-    </details>
-  );
-}
+import {
+  agentLabel,
+  CopyRow,
+  EditableField,
+  INSTALL_COMMAND,
+  OptionSection,
+  readSkipCookie,
+  triggerBlobDownload,
+  writeSkipCookie,
+  type AttachResult,
+  type HostOptions,
+  type HostResult,
+} from "@/modules/tokimeki/hub/primitives";
 
 export default function TokimekiHomePage() {
   const config = useApiConfig();
@@ -294,6 +107,15 @@ export default function TokimekiHomePage() {
       : location.pathname === "/tokimeki/attach"
         ? "attach"
         : null;
+  // `/tokimeki/attach#t-<code>` is the CLI's attachPageUrl. The code lives only
+  // in the fragment; render/download the QR entirely client-side.
+  const sharedInviteCode = /^#t-[2356789abcdefghjkmnpqrstuvwxyz]{16}$/u.test(location.hash)
+    ? location.hash.slice(3)
+    : null;
+  const sharedWebUrl =
+    sharedInviteCode === null || typeof window === "undefined"
+      ? null
+      : `${window.location.origin}/#t-${sharedInviteCode}`;
   const hubTitle =
     focus === "host" ? "Tokimeki · Host" : focus === "attach" ? "Tokimeki · Attach" : "Tokimeki";
   const hubDescription =
@@ -359,6 +181,16 @@ export default function TokimekiHomePage() {
     const slug = normalizeSessionSlug(namespaceValue, raw);
     setNameValue(slug.length === 0 ? "" : `${namespaceValue}.${slug}`);
   };
+
+  const shareCopiedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (shareCopiedTimerRef.current !== null) {
+        window.clearTimeout(shareCopiedTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const detected = detectPlatform();
@@ -624,8 +456,14 @@ export default function TokimekiHomePage() {
       }),
     );
     if (!ok) return;
+    if (shareCopiedTimerRef.current !== null) {
+      window.clearTimeout(shareCopiedTimerRef.current);
+    }
     setShareCopied(true);
-    window.setTimeout(() => setShareCopied(false), 1500);
+    shareCopiedTimerRef.current = window.setTimeout(() => {
+      shareCopiedTimerRef.current = null;
+      setShareCopied(false);
+    }, 1500);
   };
 
   const handleDone = () => {
@@ -637,10 +475,9 @@ export default function TokimekiHomePage() {
     setStep(focus === null ? 1 : 2);
   };
 
-  // JSON config (TOKIMEKI_CONFIG v2 envelope) built from the same inputs as the
+  // JSON config (TOKIMEKI_CONFIG version 1 envelope) built from the same inputs as the
   // rendered env command — incl. passcode / windowSize when set — as a file download.
-  const downloadJsonConfig = (event: React.MouseEvent<HTMLAnchorElement>) => {
-    event.preventDefault();
+  const downloadJsonConfig = () => {
     if (hostResult === null) return;
     setConfigDownloadError(null);
     try {
@@ -653,18 +490,46 @@ export default function TokimekiHomePage() {
         ...hostResult.options,
       });
       const pretty = JSON.stringify(JSON.parse(envelope), null, 2);
-      const url = URL.createObjectURL(new Blob([pretty], { type: "application/json" }));
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = "tokimeki-config.json";
-      anchor.click();
-      URL.revokeObjectURL(url);
+      triggerBlobDownload(pretty, "application/json", "tokimeki-config.json");
     } catch (error) {
       setConfigDownloadError(
         error instanceof Error ? error.message : "Could not build the JSON config",
       );
     }
   };
+
+  // 0.1.12 credential line: one tab-separated line for ~/.tokimeki/credentials.
+  // It contains the Host JWT, so keep the config-file mode and this artifact as
+  // explicit user actions (copy/download), never background uploads.
+  const downloadCredentialLine = () => {
+    if (hostResult === null) return;
+    setConfigDownloadError(null);
+    try {
+      const line = buildCredentialLine({
+        relayUrl,
+        token: hostResult.token,
+        namespace: hostResult.namespace,
+      });
+      triggerBlobDownload(`${line}\n`, "text/plain", `${hostResult.namespace}.credential`);
+    } catch (error) {
+      setConfigDownloadError(
+        error instanceof Error ? error.message : "Could not build the credential line",
+      );
+    }
+  };
+
+  let credentialLine: string | null = null;
+  if (hostResult !== null && relayUrl.length > 0) {
+    try {
+      credentialLine = buildCredentialLine({
+        relayUrl,
+        token: hostResult.token,
+        namespace: hostResult.namespace,
+      });
+    } catch {
+      credentialLine = null;
+    }
+  }
 
   let hostCommand: string | null = null;
   let hostCommandError: string | null = null;
@@ -758,6 +623,26 @@ export default function TokimekiHomePage() {
           </p>
         ) : null}
 
+        {sharedWebUrl === null ? null : (
+          <Card className="mb-4 overflow-hidden rounded-xl">
+            <CardContent className="flex flex-col items-center gap-3 p-5">
+              <p className="text-sm font-medium">Share this session</p>
+              <QrCode
+                value={sharedWebUrl}
+                size={168}
+                caption="Scan to open in a browser"
+                downloadName="tokimeki-share-qr.svg"
+              />
+              <div className="w-full">
+                <CommandBlock value={sharedWebUrl} />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                This QR and link are capability secrets; share them only with the intended viewer.
+              </p>
+            </CardContent>
+          </Card>
+        )}
+
         <Card className="overflow-hidden rounded-xl">
           <CardContent className="p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -766,26 +651,34 @@ export default function TokimekiHomePage() {
                 <p className="text-sm text-muted-foreground">{hubDescription}</p>
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <a
+                  className={buttonVariants({ variant: "outline", size: "icon" })}
+                  href={TOKIMEKI_GITHUB_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="tokimeki on GitHub (opens in a new tab)"
+                  title="tokimeki on GitHub"
+                >
+                  <GithubMark />
+                </a>
                 {signedIn ? (
                   <Link
-                    className={cn(buttonVariants(), "px-2.5 sm:px-4")}
+                    className={buttonVariants({ size: "icon" })}
                     to="/meki"
                     aria-label="Dashboard"
                     title="Dashboard"
                   >
                     <LayoutDashboard aria-hidden="true" />
-                    <span className="hidden sm:inline">Dashboard</span>
                   </Link>
                 ) : (
                   <Link
-                    className={cn(buttonVariants(), "px-2.5 sm:px-4")}
+                    className={buttonVariants({ size: "icon" })}
                     to="/login"
                     state={{ from: "/tokimeki" }}
                     aria-label="Sign in"
                     title="Sign in"
                   >
                     <LogIn aria-hidden="true" />
-                    <span className="hidden sm:inline">Sign in</span>
                   </Link>
                 )}
               </div>
@@ -1183,13 +1076,13 @@ export default function TokimekiHomePage() {
                   <CommandBlock value={hostCommand} />
                   <p className="text-xs text-muted-foreground">
                     Prefer JSON?{" "}
-                    <a
-                      className="inline-block py-1 text-xs text-muted-foreground underline underline-offset-2"
-                      href="#"
+                    <button
+                      type="button"
+                      className="inline-block cursor-pointer py-1 text-xs text-muted-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       onClick={downloadJsonConfig}
                     >
                       Download
-                    </a>{" "}
+                    </button>{" "}
                     the config
                   </p>
                   {configDownloadError === null ? null : (
@@ -1202,6 +1095,27 @@ export default function TokimekiHomePage() {
                 <p className="text-sm text-destructive">
                   {hostCommandError ?? "Could not render the command."}
                 </p>
+              )}
+
+              {credentialLine === null ? null : (
+                <>
+                  <p className="pt-1 text-sm font-medium">Credential file (tokimeki 0.1.12+)</p>
+                  <p className="text-xs text-muted-foreground">
+                    Append this line to <code>~/.tokimeki/credentials</code> (0600), or import it
+                    with <code>tokimeki relay import --provider tokiAPI &lt;file&gt;</code>. It is a capability secret.
+                  </p>
+                  <CommandBlock value={credentialLine} />
+                  <p className="text-xs text-muted-foreground">
+                    <button
+                      type="button"
+                      className="inline-block cursor-pointer py-1 text-xs text-muted-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={downloadCredentialLine}
+                    >
+                      Download
+                    </button>{" "}
+                    the credential line
+                  </p>
+                </>
               )}
 
               <p className="pt-1 text-sm font-medium">Share link</p>
@@ -1348,3 +1262,4 @@ export default function TokimekiHomePage() {
     </PageContainer>
   );
 }
+
