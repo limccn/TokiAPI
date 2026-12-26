@@ -61,9 +61,9 @@ TokiAPI 是一个自托管的 AI API 网关。它把**一个 OpenAI 兼容端点
 - **团队密钥。** 按人或按应用签发 key，设置限流，随时吊销。
 - **预付费计费。** 按 token 计价，余额可见；失败的请求不计费。
 - **限流与响应缓存。** 超额请求自动拒绝；重复的非流式请求可由边缘缓存直接返回。
-- **分享实时终端（可选）。** Tokimeki 集成可签发 Host/Session JWT、一次性分享链接，并为运行中的
-  `tokimeki` 会话提供仅走 relay 的浏览器终端。Hub 入口：**<https://tokiapi.app/tokimeki>**；
-  使用文档：**<https://tokiapi.app/docs#tokimeki>**。
+- **分享与管理实时终端（可选）。** Tokimeki 集成可签发 Host/Session JWT、一次性分享链接，提供本地优先的
+  多 Session 浏览器工作台（`/tokimeki`），并支持可选的远程派生子 Shell（`spawn-shell`）。工作台入口：
+  **<https://tokiapi.app/tokimeki>**；使用文档：**<https://tokiapi.app/docs#tokimeki>**。
 - **管理台。** 用量报表、密钥、成员、供应商、模型价格与账户设置集中在一处。
 - **数据留在自己的账号。** 用户、密钥、价格、余额与请求日志都在你自己的 Cloudflare D1/KV 资源里。
 
@@ -73,7 +73,7 @@ TokiAPI 是一个自托管的 AI API 网关。它把**一个 OpenAI 兼容端点
 **<https://api.tokiapi.app/v1>**（OpenAI 兼容）与 **<https://api.tokiapi.app/anthropic>**
 （Anthropic 原生）。
 
-Tokimeki 终端分享 Hub 位于 **<https://tokiapi.app/tokimeki>**，使用文档见
+Tokimeki 多 Session 终端工作台位于 **<https://tokiapi.app/tokimeki>**，使用文档见
 **<https://tokiapi.app/docs#tokimeki>**。
 
 邮箱密码与手机号注册需要邀请码；GitHub 登录开放。该实例面向评估用途：不提供 SLA，容量有限，
@@ -282,59 +282,65 @@ rm tokimeki-jwk.json
 | `TOKIMEKI_JWT_TTL_SECONDS` | `2592000` | 登录 Host JWT 有效期（clamp 300..7776000） |
 
 relay 必须是 **0.1.4+** 构建（Tokimeki v1.2 JWT 线），支持 Host JWT 与 Session JWT 验签
-（`TOKIMEKI_JWT_JWKS_URL` 指向本部署）。静态 `TOKIMEKI_MASTER_TOKEN` 仅作为 relay 的单人独占
-回退，TokiAPI 不存储也不签发它。
+（`TOKIMEKI_JWT_JWKS_URL` 指向本部署）；如需远程派生子 Shell（`spawn-shell`），需升级至
+**0.1.14+**。静态 `TOKIMEKI_MASTER_TOKEN` 仅作为 relay 的单人独占回退，TokiAPI 不存储也不签发它。
 
 #### 页面与流程
 
 终端用户操作走查见 **<https://tokiapi.app/docs#tokimeki>**。
 
-- **`/tokimeki`** — 公开 Hub，三步向导式流程。第一步展示安装命令（`npm install -g
-  @limccn/tokimeki@latest`）与 "Skip next time" 开关（cookie 记忆，下次直达第二步）。第二步
-  以分段控件选择 Host / Attach：Host 暴露 Platform / Shell / ACP 命令，登录用户另可展开
-  Session（改名/随机重生成 name 与 token）、Passcode（6 位数字，↻/✎ 控制）与 Advanced
-  选项（窗口尺寸预设、浏览器接入、viewer/listener 模式、分享链接 TTL 预设 1h/8h/24h/7d）；
-  未登录用户只见三个选择框，调用一次 `POST /api/tokimeki/anon-host` 获得 4 位 namespace、
-  session、Host JWT 与 invite URL。第三步展示的启动命令为**多行脚本**（每个 `TOKIMEKI_*`
-  变量一行 `export`/`$env:`/`set` 赋值，最后一行执行 `tokimeki …` —— 整块复制进任意 shell
-  直接运行）、分享链接，以及 `tokimeki-config.json` 下载（CLI 可直接使用的 v2
-  `TOKIMEKI_CONFIG` JSON 信封，开启 passcode/窗口尺寸时会一并包含）；Attach 侧提供浏览器
-  直开快捷入口（会话允许时）与按平台/shell 生成的 attach 命令。第三步还会在分享链接上方显示可
-  扫描二维码（关闭浏览器接入时隐藏）；右上角为 Sign in / Dashboard 按钮。
+- **`/tokimeki`** — 统一的**多 Session 终端工作台**（本地优先、零遥测）。工作区、会话列表、历史记录
+  与分屏布局全部保存在浏览器 `localStorage`（支持 JSON 导入/导出与一键清空），TokiAPI 服务端不保存
+  任何用户工作台数据；session passcode 仅保存在标签页级 `sessionStorage`。已登录用户默认拥有以个人
+  `<namespace>` 命名的默认工作区、`Anonymous` 工作区及自定义工作区，支持**混合模式**：在 `Anonymous`
+  工作区点击 `+ → Host` 即使已登录也会生成临时匿名 host（`POST /api/tokimeki/anon-host`），可与个人
+  namespace 会话同屏并排运行。支持 5 种分屏布局（`单屏`、`左右 2 列`、`上下 2 行`、`3 列`、`2×2 四屏`）、
+  可拖拽分隔条与跨工作区拖拽入屏、会话 `expiresAt` 有效期徽章、内置 Attach/Host 弹窗（生成多行启动脚本、
+  `0.1.12+` 凭据行、v1 `tokimeki-config.json` 下载、分享链接与二维码），以及面向已开启 `--allow-spawn`
+  的 host（`TOKIMEKI_ALLOW_SPAWN=1` + `TOKIMEKI_TOKIAPI_ORIGIN`，`tokimeki >= 0.1.14`）的一键 `New Shell`
+  远程子 Shell 派生。
+- **`/tokimeki/host` / `/tokimeki/attach`** — 工作台深链入口：进入 `/tokimeki` 并自动打开 Host 或
+  Attach 弹窗（支持 `/tokimeki/attach#t-<code>`）。
+- **`/#t-<code>`** — 独立单会话 Web 终端（不套管理台布局），提供 **Open in Workspace** 一键转入
+  `/tokimeki#import=<code>`（仅走 URL fragment，invite code 绝不进入 query 参数或服务端日志）。代理在
+  服务端注入短期 Session JWT，从 `welcome`/`ice` 剥离 TURN 凭据，浏览器永远接触不到 JWT。固定窗口会话
+  （`display.fixed`）按 host 的逻辑网格渲染并缩放到可视区，原位响应实时 `display-size` 更新。`/tokimeki`
+  与 `/#t-<code>` 共用统一的 44px 三层移动端与 Agent 快捷按键栏（`Keys` / `Agent` / `Slash`，`< 680px`
+  竖屏与 `>= 680px` 横屏断点；支持 `Ctrl`/`Alt`/`Shift` 锁定、Agent 常用快捷键、多行缓冲输入框与 fit 屏幕
+  切换）。
 - **`/meki`** — 合并后的 Tokimeki 控制台（在管理台布局内）：顶部 1 行 3 列统计（namespace 带
   复制、sessions、tokens），下方两个各最多 4 张卡的区块（View all）；二级页为 `/meki/sessions`
   与 `/meki/tokens`。
-- **`/meki/sessions`** — 登录用户的 invite 管理。**New session** 支持 **Full session**（host token
-  + 一次性分享链接 + host 命令）与 **Share link only**（仅 invite）；已有 session 用
-  **Share → Share link**（一次性 URL；允许浏览器接入时附二维码；TTL 1h/8h/24h/7d）或
-  **Share → Command**（按 shell 的 attach 命令）。撤销只挡新兑换；code 只存哈希，旧 URL 无法
-  恢复。旧路径 `/tokimeki/sessions` 重定向至此。
-- **`/meki/tokens`** — Host JWT 元数据卡片列表；明文只展示一次、无撤销列表。旧路径
-  `/tokimeki/tokens` 重定向至此。
-- **`/tokimeki/host` / `/tokimeki/attach`** — 直达向导：跳过安装步骤并锁定 Host/Attach；
-  “All options” 回完整向导。
-- **`/#t-<code>`** — 独立 Web 终端（不套管理台布局）。代理在服务端注入短期 Session JWT，从
-  `welcome`/`ice` 剥离 TURN 凭据，浏览器永远接触不到 JWT。固定窗口会话（`display.fixed`）按
-  host 的逻辑网格渲染并缩放到可视区，不再 resize PTY；session passcode 只在当前浏览器标签页内
-  记住，刷新后可直接重连。移动端提供竖屏 2×6、横屏 1×12 的自定义按键栏（Ctrl/Alt/Shift 可锁定、
-  支持粘贴与方向键）；按键栏的键盘图标按钮切换系统输入键盘，键盘弹出时上方出现带发送图标按钮的缓冲
-  输入框（支持多行，发送时自动回车）。TUI 会话右上角另有半透明的横竖屏与 fit 屏幕切换按钮；
-  竖屏关闭 fit 后按 1× 渲染并允许水平滚动，避免文字被过度缩小。
+- **`/meki/sessions`** — 登录用户的 invite 管理（分页 + active/revoked/expired 状态筛选）。**New session**
+  支持 **Full session**（host token + 一次性分享链接 + host 命令）与 **Share link only**（仅 invite）；
+  已有 session 用 **Share → Share link**（一次性 URL；允许浏览器接入时附二维码；TTL 1h/8h/24h/7d）或
+  **Share → Command**（按 shell 的 attach 命令）。撤销只挡新兑换；code 只存哈希，旧 URL 无法恢复。旧路径
+  `/tokimeki/sessions` 重定向至此。
+- **`/meki/tokens`** — 分页的 Host JWT 元数据卡片列表，内置可复制的环境变量与 `~/.tokimeki/config.json`
+  配置卡；明文只展示一次、无撤销列表。旧路径 `/tokimeki/tokens` 重定向至此。
 
 host 机器上把签发的 JWT 作为 `TOKIMEKI_TOKEN`，同时给出 `TOKIMEKI_NAMESPACE`（页面显示的
 5 位前缀；匿名 host 为 4 位）。CLI 统一以 `X-Tokimeki-Token` 发送，不需要判断它是不是 JWT；
-`TOKIMEKI_NAMESPACE_TOKEN` 已退役（非空值会让 CLI 直接退出）。viewer 的 CLI 使用
-`TOKIMEKI_SESSION_TOKEN`（Session JWT），浏览器则直接打开分享链接。
+`TOKIMEKI_NAMESPACE_TOKEN` 已退役（非空值会让 CLI 直接退出）。工作台 Host 弹窗支持多行 `TOKIMEKI_*`
+启动脚本、`0.1.12+` 凭据行，或 v1 `TOKIMEKI_CONFIG` JSON 信封（`"version": 1`，包含 `relayUrl`、
+`token`、`namespace`、`session`、`sessionToken`，以及可选的 `passcode`、`windowSize`、`allowSpawn`、
+`maxSpawnChildren`、`tokiapiOrigin`）。viewer 的 CLI 使用 `TOKIMEKI_SESSION_TOKEN`（Session JWT），
+浏览器则直接打开分享链接或在 `/tokimeki` 工作台接入。
 
 #### 安全说明
 
-- 6 位会话访问码（`TOKIMEKI_SESSION_TOKEN`）是低熵共享 viewer 凭证；请分享 16 位 invite 链接，
+- 6–8 位会话访问码（`TOKIMEKI_SESSION_TOKEN`）是低熵共享 viewer 凭证；请分享 16 位 invite 链接，
   且它在 session 生命周期内无法轮换。
 - Session JWT 短期有效（Web 代理 5 分钟，CLI attach 最长 24 小时），没有撤销列表；撤销 invite
   只阻止新的兑换。
-- 可选 session passcode（`TOKIMEKI_PASSCODE`）与 6 位访问码是两套机制；relay 以 5 次失败/30s
-  锁定执行。
-- 浏览器只走 relay，TURN 凭据不会下发。
+- 可选 session passcode（`TOKIMEKI_PASSCODE`）与 6–8 位访问码是两套机制；relay 实行两级锁定（每 IP
+  60 秒内 5 次失败锁 60 秒；整会话 60 秒内 50 次失败锁 60 秒）。
+- 远程派生子 Shell（`spawn-shell`）默认关闭，须在 host 显式开启（`--allow-spawn` /
+  `TOKIMEKI_ALLOW_SPAWN=1`），仅限白名单 Shell 与有界子会话数（1–8，默认 4），子会话自动继承父会话
+  passcode 且禁止嵌套派生，relay 按每 viewer 2 秒/次限频且仅单播给发起请求的 viewer。
+- 浏览器只走 relay，TURN 凭据不会下发。`/tokimeki` 内的多屏并发接入会自动串行化 `POST /api/tokimeki/attach`
+  → WebSocket 握手（支持最多 4 屏混合模式同时连接）；同时打开两个独立 `/#t-<code>` 标签页仍共享同源
+  attach cookie。
 
 ### 4. 创建 GitHub OAuth App 并引导首个管理员
 
@@ -639,30 +645,36 @@ const message = await anthropic.messages.create({
 
 ### 客户端版本
 
-2026-11-20 最后实测：Claude Code **2.1.329**、Codex CLI **0.171.0**。
+2026-12-25 最后实测：Claude Code **2.1.329+ / Anthropic 2026-12**、Codex CLI **0.180**。
 
-- **Claude Code 2.1.207+** —— [版本表](https://tokiapi.app/docs#claude-code)。服务端 auto mode 与
-  message threads 需要 Anthropic 方言上游；OpenAI 方言上游请设
-  `CLAUDE_CODE_AUTO_MODE_SERVER=0`。
+- **Claude Code 2.1.207+** —— [版本表](https://tokiapi.app/docs#claude-code)。服务端 auto mode、
+  message threads（`thread`）、resumable messages（`resumption`）与零计费 `count_tokens` 需要
+  Anthropic 方言上游；OpenAI 方言上游请设 `CLAUDE_CODE_AUTO_MODE_SERVER=0`。
 - **Codex CLI 0.113+** —— [版本表](https://tokiapi.app/docs#codex-cli)。请用
-  `wire_api = "responses"`；Responses Lite（0.149+）已自动适配。Responses 保持无状态
-  （拒绝 `previous_response_id` / `conversation`），convert 路径下配对的服务端工具项会显式降级。
+  `wire_api = "responses"`；Responses Lite（0.149+）与 Codex 0.180 已自动适配。原生 Responses
+  verbatim 上游直传原始请求体；Responses 保持无状态（拒绝 `previous_response_id` / `conversation`），
+  convert 路径下 5 类配对服务端工具项与 compaction 项会显式降级并记录告警。
 
 ### Claude Code auto mode
 
-Claude Code 的服务端 auto mode 与 message threads 需要 Anthropic 协议上游。TokiAPI 会把客户端的
-`anthropic-beta`、`safeguards`、`thread` 逐字转发给 Anthropic 方言上游；非流式响应会保留上游的
-`safeguard_results` 与真实 message `id`。
+Claude Code 的服务端 auto mode、message threads 与 resumable messages 需要 Anthropic 协议上游。
+TokiAPI 会把客户端的 `anthropic-beta`、`safeguards`、`thread`、`resumption` 逐字转发给 Anthropic
+方言上游；非流式响应保留上游的 `safeguard_results`、`stop_details`、`incomplete_content` 与真实
+message `id`。
 
-- **Anthropic 方言上游**：auto mode 与 message threads 与直连 Anthropic 行为一致。
+- **Anthropic 方言上游**：auto mode、message threads、resumable messages 与 `count_tokens` 与直连
+  Anthropic 行为一致。
 - **OpenAI 方言上游**：无法重建服务端 auto mode，请设 `CLAUDE_CODE_AUTO_MODE_SERVER=0` 使用客户端
-  分类器；请求携带 `thread` 且所有候选都是 OpenAI 方言时，网关返回 `400` 并给出指引，而不是静默丢掉
-  线程状态。
+  分类器；请求携带 `thread` 或 `resumption` 且所有候选都是 OpenAI 方言时，网关返回 `400` 并给出指引；
+  `count_tokens` 返回 `404`。convert 路径会自动过滤 Anthropic 服务端工具（`web_search_*`、
+  `wait_20261101` 等）、将 `output_config.effort` 映射为 `reasoning_effort`，并保留异步工具
+  `tool_result.status:"running"`。
 - `anthropic-beta` 逐字转发；第三方中转若严格拒绝未知 beta，管理员可在 provider 的高级 HTTP 头中
   固定 `anthropic-beta`。
 
-Codex 侧：中断的工具调用（例如 Smart Approvals 的 `request_permissions`）在转发前会被修复——缺失的
-output 补为 `[tool result unavailable: call interrupted]`，孤儿 output 被丢弃。
+Codex 侧：中断的工具调用（例如 Smart Approvals 的 `request_permissions`）在转发前会跨全部 5 类
+Responses 工具调用对自动修复——缺失的 output 补为 `[tool result unavailable: call interrupted]`，
+孤儿 output 被丢弃。
 
 ### 端点
 
@@ -673,9 +685,11 @@ output 补为 `[tool result unavailable: call interrupted]`，孤儿 output 被�
 | `POST /v1/embeddings` | OpenAI | 向量嵌入。 |
 | `POST /v1/responses` | OpenAI Responses | 流式 SSE，无 `[DONE]` 终止符。 |
 | `POST /v1/messages` | 自动探测 | Anthropic Messages 或 OpenAI Chat Completions，逐请求探测。 |
+| `POST /v1/messages/count_tokens` | Anthropic Messages | 零计费 token 计数透传（仅 OpenAI 候选时返回 `404`）。 |
 | `GET /v1/models` | OpenAI | 网关中已配置的模型。 |
 | `POST /anthropic/v1/messages` | Anthropic Messages | 官方 Anthropic SDK 的目标路径。 |
 | `POST /anthropic/messages` | Anthropic Messages | 供 baseURL 不带路径后缀的 SDK 使用的别名。 |
+| `POST /anthropic/v1/messages/count_tokens` | Anthropic Messages | 零计费 token 计数（别名：`POST /anthropic/messages/count_tokens`）。 |
 
 错误格式跟随入口协议：`/v1/*` 使用 OpenAI 风格 `{ "error": { "message": … } }`，
 `/anthropic/*` 使用 Anthropic 风格 `{ "type": "error", "error": { … } }`；
