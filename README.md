@@ -66,10 +66,10 @@ without them.
 - **Prepaid billing.** Per-token pricing with a visible balance; failed requests are not charged.
 - **Rate limits and response cache.** Over-quota requests are rejected automatically; repeated
   non-streaming requests can be served from the edge.
-- **Share a live terminal (optional).** The Tokimeki integration issues Host/Session JWTs, one-time
-  share links, and a relay-only browser terminal for a running `tokimeki` session. Open the hub at
-  **<https://tokiapi.app/tokimeki>** and read the
-  [usage guide](https://tokiapi.app/docs#tokimeki).
+- **Share live terminals (optional).** The Tokimeki integration issues Host/Session JWTs, one-time
+  share links, a local-first multi-session browser workspace (`/tokimeki`), and opt-in remote child
+  shell spawning (`spawn-shell`). Open the workspace at **<https://tokiapi.app/tokimeki>** and read
+  the [usage guide](https://tokiapi.app/docs#tokimeki).
 - **Admin console.** Usage reports, keys, members, providers, model prices and account settings in one
   place.
 - **Your data stays in your account.** Users, keys, prices, balances and request logs live in your own
@@ -81,8 +81,8 @@ A hosted instance runs at **<https://tokiapi.app>**, with the API at
 **<https://api.tokiapi.app/v1>** (OpenAI-compatible) and **<https://api.tokiapi.app/anthropic>**
 (Anthropic-native).
 
-The Tokimeki terminal-sharing hub is at **<https://tokiapi.app/tokimeki>**; its usage guide is
-**<https://tokiapi.app/docs#tokimeki>**.
+The Tokimeki multi-session terminal workspace is at **<https://tokiapi.app/tokimeki>**; its usage
+guide is **<https://tokiapi.app/docs#tokimeki>**.
 
 Email/password and phone registration require an invite code; GitHub sign-in is open. The instance is
 intended for evaluation: there is no SLA, capacity is limited, and you should not send sensitive data
@@ -318,59 +318,59 @@ Hosted auth needs both sides: this private key **and** the relay's
 turns it on.
 
 The relay must be a **0.1.4+** build (the Tokimeki v1.2 JWT line) with Host JWT and Session JWT
-verification (`TOKIMEKI_JWT_JWKS_URL` pointing at this deployment). The legacy static `TOKIMEKI_MASTER_TOKEN`
-remains only as a single-owner fallback on the relay; TokiAPI never stores or issues it.
+verification (`TOKIMEKI_JWT_JWKS_URL` pointing at this deployment), or **0.1.14+** for remote child
+shell spawning (`spawn-shell`). The legacy static `TOKIMEKI_MASTER_TOKEN` remains only as a
+single-owner fallback on the relay; TokiAPI never stores or issues it.
 
 #### Pages and flows
 
 The end-user walkthrough lives at **<https://tokiapi.app/docs#tokimeki>**.
 
-- **`/tokimeki`** — public hub, redesigned as a 3-step wizard. Step 1 shows the install command
-  (`npm install -g @limccn/tokimeki@latest`) with a "Skip next time" switch (cookie-remembered).
-  Step 2 picks Host or Attach (login-style segment): Host exposes Platform / Shell / ACP command,
-  and — for signed-in users — collapsible Session (rename / regenerate name and token), Passcode
-  (6-digit, generated with ↻/✎ controls), and Advanced options (window-size presets, browser
-  access, viewer/listener mode, share-link TTL presets 1h/8h/24h/7d); anonymous visitors only see
-  the three selects and call `POST /api/tokimeki/anon-host` once for a 4-character namespace,
-  session,   Host JWT, and invite URL. Step 3 shows the start command as a multi-line script (one
-  `export`/`$env:`/`set` line per `TOKIMEKI_*` variable, the `tokimeki …` command on the
-  last line — paste the whole block into any shell), a share link, and a
-  `tokimeki-config.json` download (the v2 `TOKIMEKI_CONFIG` envelope the CLI accepts as JSON
-  input, including passcode / window size when set); Attach shows a browser-open shortcut (when
-  allowed) and a per-platform/shell attach command. Step 3 also shows a scannable QR code above the
-  share link (hidden when browser access is off), and the top-right action is a Sign in or Dashboard
-  button.
+- **`/tokimeki`** — unified **Multi-Session Workspace** (local-first, zero-telemetry). Workspaces,
+  session cards, history, and split layouts live exclusively in browser `localStorage` (with JSON
+  export/import and one-click clear); passcodes stay in tab-scoped `sessionStorage` only. Signed-in
+  users get their personal `<namespace>` workspace (default) alongside `Anonymous` and custom
+  workspaces, with mixed-mode support: opening `+ → Host` on `Anonymous` mints an ephemeral
+  anonymous host (`POST /api/tokimeki/anon-host`) so personal and anonymous sessions can run
+  side-by-side. Supports 5 split layouts (`1`, `2-col`, `2-row`, `3-col`, `2×2`) with resizable
+  dividers, drag-and-drop panes, session `expiresAt` badges, an embedded Attach/Host dialog
+  (generating multi-line shell scripts, `0.1.12+` credential lines, version 1 `tokimeki-config.json`
+  downloads, share links, and QR codes), and one-click `New Shell` remote child spawning for hosts
+  started with `--allow-spawn` (`TOKIMEKI_ALLOW_SPAWN=1` + `TOKIMEKI_TOKIAPI_ORIGIN`, `tokimeki >=
+  0.1.14`).
+- **`/tokimeki/host` / `/tokimeki/attach`** — deep links into `/tokimeki` that open the Host or
+  Attach dialog directly (supporting `/tokimeki/attach#t-<code>`).
+- **`/#t-<code>`** — standalone single-session web terminal (no dashboard layout) with an **Open in
+  Workspace** handoff (`/tokimeki#import=<code>`, fragment-only so invite codes never leak in query
+  params or server logs). The proxy injects a short-lived Session JWT server-side, strips TURN
+  credentials from `welcome`/`ice`, and never exposes a JWT to the browser. Fixed-window sessions
+  (`display.fixed`) render the host's logical grid and scale it to the viewport instead of resizing
+  the PTY; live `display-size` updates are handled in place. Both `/tokimeki` and `/#t-<code>` share
+  the unified 44px 3-layer mobile & Agent keypad (`Keys` / `Agent` / `Slash`, `< 680px` portrait and
+  `>= 680px` landscape) with latched `Ctrl`/`Alt`/`Shift`, Agent shortcuts, buffered multiline
+  composer, and fit-screen / orientation toggles.
 - **`/meki`** — merged Tokimeki console (inside the dashboard layout). The overview shows a one-row,
   three-column summary (namespace with copy, sessions, tokens) and two capped card sections (four
   cards each, with “View all”); secondary pages are `/meki/sessions` and `/meki/tokens`.
-- **`/meki/sessions`** — signed-in invite management. **New session** supports **Full session**
-  (host token + one-time share link + host command) and **Share link only** (invite-only); existing
-  sessions use **Share → Share link** (one-time URL + QR when browser access is allowed; TTL
-  1h/8h/24h/7d) or **Share → Command** (per-shell attach command). Revoke stops new redemptions only;
-  codes are stored as hashes and old URLs cannot be recovered. Legacy `/tokimeki/sessions` redirects
-  here.
-- **`/meki/tokens`** — Host JWT metadata as a compact card list; the plaintext token is shown once
-  and there is no revocation list. Legacy `/tokimeki/tokens` redirects here.
-- **`/tokimeki/host` / `/tokimeki/attach`** — direct entries into the hub wizard with the install
-  step skipped and Host/Attach locked; “All options” returns to the full wizard.
-- **`/#t-<code>`** — standalone web terminal (no dashboard layout). The proxy injects a short-lived
-  Session JWT server-side, strips TURN credentials from `welcome`/`ice`, and never exposes a JWT to
-  the browser. Fixed-window sessions (`display.fixed`) render the host's logical grid and scale it
-  to the viewport instead of resizing the PTY; the session passcode is remembered for the current
-  browser tab, so a refresh reconnects without asking again. On phones the viewer shows a custom
-  control pad (2×6 in portrait, 1×12 in landscape) with latched Ctrl/Alt/Shift, clipboard paste,
-  arrows and Enter. Its keyboard icon toggles the native keyboard; while it is up, a buffered input
-  box with a send icon appears above the keypad. TUI sessions also get circular floating
-  orientation and fit-screen toggles in the top-right corner; turning fit off keeps the grid at 1×
-  and lets portrait users scroll horizontally instead of shrinking the text.
+- **`/meki/sessions`** — signed-in invite management (paginated, with active/revoked/expired
+  filters). **New session** supports **Full session** (host token + one-time share link + host
+  command) and **Share link only** (invite-only); existing sessions use **Share → Share link**
+  (one-time URL + QR when browser access is allowed; TTL `1h`/`8h`/`24h`/`7d`) or **Share →
+  Command** (per-shell attach command). Revoke stops new redemptions only; codes are stored as
+  hashes and old URLs cannot be recovered. Legacy `/tokimeki/sessions` redirects here.
+- **`/meki/tokens`** — Host JWT metadata as a paginated card list with copyable env and
+  `~/.tokimeki/config.json` setup cards; the plaintext token is shown once and there is no
+  revocation list. Legacy `/tokimeki/tokens` redirects here.
 
 On the host machine, pass the issued JWT as `TOKIMEKI_TOKEN` together with `TOKIMEKI_NAMESPACE`
 (the 5-character prefix shown on the page; anonymous hosts use 4 characters and a two-word slug).
 The CLI sends it as `X-Tokimeki-Token` and does not need to know whether it is a JWT;
-`TOKIMEKI_NAMESPACE_TOKEN` is retired (a non-empty value makes the CLI exit). The hub supports two
-equivalent start modes: separate `TOKIMEKI_*` variables, or one `TOKIMEKI_CONFIG` JSON envelope
-(`v:2`, `relayUrl`, `token`, `namespace`, `session`, `sessionToken`). Viewers receive a Session JWT
-in `TOKIMEKI_SESSION_TOKEN` for the CLI, or use the share link in a browser.
+`TOKIMEKI_NAMESPACE_TOKEN` is retired (a non-empty value makes the CLI exit). The workspace Host
+dialog supports multi-line `TOKIMEKI_*` shell scripts, `0.1.12+` credential lines, or a version 1
+`TOKIMEKI_CONFIG` JSON envelope (`"version": 1`, `relayUrl`, `token`, `namespace`, `session`,
+`sessionToken`, plus optional `passcode`, `windowSize`, `allowSpawn`, `maxSpawnChildren`,
+`tokiapiOrigin`). Viewers receive a Session JWT in `TOKIMEKI_SESSION_TOKEN` for the CLI, or use the
+share link in a browser.
 
 #### Security notes
 
@@ -380,11 +380,16 @@ in `TOKIMEKI_SESSION_TOKEN` for the CLI, or use the share link in a browser.
 - Session JWTs are short-lived (5 minutes for the web proxy, up to 24 hours for CLI attach) and
   have no revocation list; revoking an invite only blocks new redemptions.
 - The optional session passcode (`TOKIMEKI_PASSCODE`) is separate from the 6–8-digit session
-  token. The relay enforces it with a 5-failure/30s lockout.
-- The browser is relay-only; TURN credentials never reach it.
-- The attach ticket cookie is origin-wide; opening two different share links in
-  the same browser profile can overwrite the pending ticket. Use one active
-  link per browser profile in v1.
+  token. The relay enforces two-tier lockouts (5 failures / 60s per IP, 50 failures / 60s per
+  session; 60s lock).
+- Remote shell spawning (`spawn-shell`) is opt-in per host (`--allow-spawn` /
+  `TOKIMEKI_ALLOW_SPAWN=1`), restricted to allowlisted shells and bounded children (1–8, default 4),
+  inherits the parent passcode, forbids nested spawning from child shells, throttles at 1 request
+  per 2s per viewer, and unicasts child invites to the requesting viewer only.
+- The browser is relay-only; TURN credentials never reach it. Inside `/tokimeki`, concurrent
+  multi-pane attaches serialize `POST /api/tokimeki/attach` → WS upgrades cleanly (up to 4 panes);
+  opening two standalone `/#t-<code>` tabs simultaneously still shares the origin-wide attach
+  cookie.
 
 ### 4. Create a GitHub OAuth App and bootstrap the first admin
 
@@ -712,35 +717,40 @@ Both `Authorization: Bearer` and Anthropic's native `x-api-key` header are accep
 
 ### Client versions
 
-Latest verified on 2026-11-20: Claude Code **2.1.329** and Codex CLI **0.171.0**.
+Latest verified on 2026-12-25: Claude Code **2.1.329+ / Anthropic 2026-12** and Codex CLI **0.180**.
 
 - **Claude Code 2.1.207+** — [version table](https://tokiapi.app/docs#claude-code). Server-side auto
-  mode and message threads require an Anthropic-dialect upstream; on an OpenAI-dialect upstream set
+  mode, message threads (`thread`), resumable messages (`resumption`), and zero-billing
+  `count_tokens` require an Anthropic-dialect upstream; on an OpenAI-dialect upstream set
   `CLAUDE_CODE_AUTO_MODE_SERVER=0`.
 - **Codex CLI 0.113+** — [version table](https://tokiapi.app/docs#codex-cli). Use
-  `wire_api = "responses"`; Responses Lite (0.149+) is adapted automatically. Responses stays
-  stateless (`previous_response_id` / `conversation` are rejected), and paired server-side tool items
-  degrade on convert paths.
+  `wire_api = "responses"`; Responses Lite (0.149+) and Codex 0.180 are adapted automatically.
+  Native Responses verbatim upstreams receive the raw body directly; Responses stays stateless
+  (`previous_response_id` / `conversation` are rejected), and paired server-side tool items plus
+  compaction items degrade cleanly on convert paths.
 
 ### Claude Code auto mode
 
-Claude Code's server-side auto mode and message threads need an Anthropic-protocol upstream.
-TokiAPI forwards the client's `anthropic-beta`, `safeguards` and `thread` fields verbatim to
-Anthropic-dialect providers; non-stream responses keep the upstream `safeguard_results` and the
-real message `id`.
+Claude Code's server-side auto mode, message threads, and resumable messages need an
+Anthropic-protocol upstream. TokiAPI forwards the client's `anthropic-beta`, `safeguards`, `thread`,
+and `resumption` fields verbatim to Anthropic-dialect providers; non-stream responses keep the
+upstream `safeguard_results`, `stop_details`, `incomplete_content`, and the real message `id`.
 
-- **Anthropic-dialect provider** — auto mode and message threads work as they do against Anthropic
-  itself.
+- **Anthropic-dialect provider** — auto mode, message threads, resumable messages, and
+  `count_tokens` work as they do against Anthropic itself.
 - **OpenAI-dialect provider** — server-side auto mode cannot be reconstructed. Set
   `CLAUDE_CODE_AUTO_MODE_SERVER=0` to use the client-side classifier. A request that carries
-  `thread` and resolves only to OpenAI-dialect candidates returns `400` with guidance instead of
-  silently dropping the thread state.
+  `thread` or `resumption` and resolves only to OpenAI-dialect candidates returns `400` with
+  guidance instead of silently dropping state; `count_tokens` returns `404`. On convert paths,
+  server-side tools (`web_search_*`, `wait_20261101`, etc.) are filtered safely,
+  `output_config.effort` maps to `reasoning_effort`, and async `tool_result.status:"running"` is
+  preserved.
 - `anthropic-beta` is forwarded verbatim. If a third-party relay rejects unknown betas, an
   administrator can pin `anthropic-beta` in the provider's advanced HTTP headers.
 
 For Codex, interrupted tool calls (for example a Smart Approvals `request_permissions` call) are
-repaired before forwarding: a missing output becomes `[tool result unavailable: call interrupted]`,
-and orphan outputs are dropped.
+repaired before forwarding across all five Responses tool-call pairs: a missing output becomes
+`[tool result unavailable: call interrupted]`, and orphan outputs are dropped.
 
 ### Endpoints
 
@@ -751,9 +761,11 @@ and orphan outputs are dropped.
 | `POST /v1/embeddings` | OpenAI | Embeddings. |
 | `POST /v1/responses` | OpenAI Responses | Streaming SSE without a `[DONE]` terminator. |
 | `POST /v1/messages` | Auto-detected | Anthropic Messages or OpenAI Chat Completions, detected per request. |
+| `POST /v1/messages/count_tokens` | Anthropic Messages | Zero-billing token counting pass-through (`404` if OpenAI-only). |
 | `GET /v1/models` | OpenAI | Models configured in the gateway. |
 | `POST /anthropic/v1/messages` | Anthropic Messages | Target for the official Anthropic SDK. |
 | `POST /anthropic/messages` | Anthropic Messages | Alias for SDKs whose base URL has no path suffix. |
+| `POST /anthropic/v1/messages/count_tokens` | Anthropic Messages | Zero-billing token counting (alias: `POST /anthropic/messages/count_tokens`). |
 
 Error shapes follow the entry protocol: OpenAI-style `{ "error": { "message": … } }` on `/v1/*`
 (except `/v1/messages`, whose errors follow the protocol detected for that request), and

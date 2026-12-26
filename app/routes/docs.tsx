@@ -286,17 +286,27 @@ const message = await anthropic.messages.create({
                   ]}
                 />
                 <p>
-                  Latest verified: <Code>2.1.329</Code> (2026-11-20). Version behavior can drift; if
-                  a request fails, record the client version and the request body before changing
-                  gateway settings.
+                  Latest verified: <Code>2026-12</Code> (through Claude Code <Code>2.1.329+</Code>{" "}
+                  and Anthropic Messages <Code>2026-12</Code> protocol updates). Version behavior
+                  can drift; if a request fails, record the client version and the request body
+                  before changing gateway settings.
                 </p>
 
                 <h4 className="pt-2 text-sm font-semibold text-foreground">Known limits</h4>
                 <ul className="space-y-2">
                   <li>
-                    Server-side auto mode and message threads require an Anthropic-dialect upstream.
-                    A <Code>thread</Code> request that resolves only to OpenAI-dialect candidates
-                    returns <Code>400</Code> instead of silently dropping thread state.
+                    Server-side auto mode, message threads (<Code>thread</Code>), and resumable
+                    messages (<Code>resumption</Code> / <Code>stop_details</Code> /{" "}
+                    <Code>incomplete_content</Code>) require an Anthropic-dialect upstream. A{" "}
+                    <Code>thread</Code> or <Code>resumption</Code> request that resolves only to
+                    OpenAI-dialect candidates returns <Code>400</Code> instead of silently dropping
+                    state.
+                  </li>
+                  <li>
+                    <Code>POST /anthropic/v1/messages/count_tokens</Code> (and{" "}
+                    <Code>/v1/messages/count_tokens</Code>) passes through with zero billing to the
+                    first Anthropic-dialect candidate; models backed only by OpenAI-dialect
+                    providers return <Code>404</Code>.
                   </li>
                   <li>
                     <Code>anthropic-beta</Code> is forwarded verbatim to Anthropic-dialect upstreams.
@@ -313,9 +323,12 @@ const message = await anthropic.messages.create({
                     provider.
                   </li>
                   <li>
-                    On convert paths, <Code>context_management</Code> and{" "}
-                    <Code>mcp_servers</Code> are not reconstructed. Verbatim Anthropic upstreams
-                    receive them untouched.
+                    On convert paths, Anthropic server-side tools (<Code>web_search_*</Code>,{" "}
+                    <Code>wait_20261101</Code>, etc.) are filtered with safe{" "}
+                    <Code>tool_choice</Code> downgrade, <Code>output_config.effort</Code> maps to{" "}
+                    <Code>reasoning_effort</Code>, async <Code>tool_result.status=&quot;running&quot;</Code>{" "}
+                    is preserved, and <Code>context_management</Code> / <Code>mcp_servers</Code> are
+                    not reconstructed. Verbatim Anthropic upstreams receive the request untouched.
                   </li>
                 </ul>
 
@@ -453,8 +466,8 @@ $env:ANTHROPIC_MODEL = "<model-name>"`}
                   ]}
                 />
                 <p>
-                  Latest verified: <Code>0.171.0</Code> (2026-11-20). Version behavior can drift; if
-                  a request fails, record the client version and the request body before changing
+                  Latest verified: <Code>0.180</Code> (2026-12-25). Version behavior can drift; if a
+                  request fails, record the client version and the request body before changing
                   gateway settings.
                 </p>
 
@@ -463,17 +476,23 @@ $env:ANTHROPIC_MODEL = "<model-name>"`}
                   <li>
                     Only <Code>wire_api = &quot;responses&quot;</Code> is supported. The Responses
                     API is stateless: <Code>previous_response_id</Code> and{" "}
-                    <Code>conversation</Code> return <Code>400</Code>; send the full input items
-                    each turn.
+                    <Code>conversation</Code> return <Code>400</Code> on all paths; send the full
+                    input items each turn.
                   </li>
                   <li>
-                    On convert paths, paired server-side items (<Code>computer_call</Code> /{" "}
-                    <Code>custom_tool_call</Code>) are dropped with a warning — the turn continues,
-                    but that tool history is not reconstructed. Verbatim upstreams receive the raw
-                    body.
+                    Native Responses <Code>verbatim</Code> upstreams receive the raw request body
+                    directly (avoiding premature conversion), keeping them compatible with new Codex
+                    item types. On convert paths, paired server-side items (
+                    <Code>computer_call</Code>, <Code>custom_tool_call</Code>,{" "}
+                    <Code>shell_call</Code>, <Code>local_shell_call</Code>,{" "}
+                    <Code>apply_patch_call</Code>) and <Code>compaction</Code> /{" "}
+                    <Code>compaction_summary</Code> / <Code>configuration_update</Code> /{" "}
+                    <Code>item_reference</Code> are dropped with a warning — the turn continues, but
+                    that tool history is not reconstructed.
                   </li>
                   <li>
-                    Interrupted tool calls are repaired before forwarding: a missing output becomes{" "}
+                    Interrupted tool calls are repaired before forwarding across all five Responses
+                    tool-call pairs: a missing output becomes{" "}
                     <Code>[tool result unavailable: call interrupted]</Code>, and orphan outputs are
                     dropped.
                   </li>
@@ -887,7 +906,9 @@ magpie codex <provider>/<model-name>`}
                 </ul>
                 <p>
                   The relay must be a <Code>0.1.4+</Code> build (the Tokimeki v1.2 JWT line) with{" "}
-                  <Code>TOKIMEKI_JWT_JWKS_URL</Code> pointed at this deployment. See the{" "}
+                  <Code>TOKIMEKI_JWT_JWKS_URL</Code> pointed at this deployment, or{" "}
+                  <Code>0.1.14+</Code> if you want remote child-shell spawning (
+                  <Code>spawn-shell</Code>). See the{" "}
                   <a
                     href={GITHUB_README_TOKIMEKI_URL}
                     target="_blank"
@@ -903,6 +924,14 @@ magpie codex <provider>/<model-name>`}
                 <h4 className="pt-2 text-sm font-semibold text-foreground">Limits and security</h4>
                 <ul className="space-y-2">
                   <li>
+                    <span className="font-medium text-foreground">Local-first, zero telemetry:</span>{" "}
+                    <Code>/tokimeki</Code> stores workspaces, session cards, history and split
+                    layouts exclusively in browser <Code>localStorage</Code> (with JSON
+                    export/import and one-click clear). Passcodes stay in tab-scoped{" "}
+                    <Code>sessionStorage</Code> only and are wiped on archive, workspace delete or
+                    local clear. TokiAPI never persists user workspace state remotely.
+                  </li>
+                  <li>
                     A share link is a capability: anyone who has it can redeem it until it expires
                     or the invite is revoked. Revoking an invite only blocks new redemptions.
                   </li>
@@ -917,9 +946,23 @@ magpie codex <provider>/<model-name>`}
                     hygiene.
                   </li>
                   <li>
-                    The attach ticket cookie is origin-wide. Opening two different share links in
-                    the same browser profile can overwrite the pending ticket — use one active link
-                    per profile.
+                    Inside <Code>/tokimeki</Code>, multi-pane attaches serialize{" "}
+                    <Code>POST /api/tokimeki/attach</Code> → WebSocket upgrade automatically so up
+                    to 4 concurrent panes (including mixed personal + Anonymous sessions) connect
+                    cleanly. Opening two separate standalone <Code>/#t-&lt;code&gt;</Code> tabs at
+                    the exact same time still shares the origin-wide attach cookie — use{" "}
+                    <Code>/tokimeki</Code> for multi-session work.
+                  </li>
+                  <li>
+                    <span className="font-medium text-foreground">
+                      Opt-in remote shell spawn (<Code>spawn-shell</Code>):
+                    </span>{" "}
+                    disabled by default. A host enables it explicitly with{" "}
+                    <Code>--allow-spawn</Code> or <Code>TOKIMEKI_ALLOW_SPAWN=1</Code> (plus{" "}
+                    <Code>TOKIMEKI_TOKIAPI_ORIGIN</Code>). Only allowlisted shells may spawn,
+                    children inherit the parent passcode, nested spawning from children is blocked,
+                    the relay overwrites <Code>from</Code> and rate-limits requests (1 per 2s), and
+                    child invites are unicast to the requesting viewer only.
                   </li>
                   <li>
                     The browser viewer reaches the relay through the gateway&apos;s WebSocket proxy;
@@ -936,11 +979,12 @@ magpie codex <provider>/<model-name>`}
               <DocItem id="tokimeki-install" title="Install the CLI">
                 <p>
                   Requirements: Node.js <Code>&gt;= 22.12</Code> and npm{" "}
-                  <Code>&gt;= 11</Code>.
+                  <Code>&gt;= 11</Code>. Use <Code>0.1.14+</Code> for the 14-app ACP catalog and
+                  remote <Code>spawn-shell</Code> support.
                 </p>
                 <CodeBlock
                   label="bash / zsh"
-                  code={`npm install -g @limccn/tokimeki
+                  code={`npm install -g @limccn/tokimeki@latest
 tokimeki --version
 tokimeki --help
 tokimeki doctor`}
@@ -954,7 +998,8 @@ tokimeki doctor`}
               <DocItem id="tokimeki-host" title="Host a session">
                 <DocSubSection id="tokimeki-host-cli" title="From the CLI">
                   <p>
-                    The hub generates this command for you. It is a multi-line script: one{" "}
+                    The workspace&apos;s <span className="font-medium text-foreground">Host</span>{" "}
+                    dialog generates this command for you. It is a multi-line script: one{" "}
                     <Code>TOKIMEKI_*</Code> assignment per line, with the{" "}
                     <Code>tokimeki …</Code> command last, so it can be pasted as a block into bash,
                     zsh, fish, PowerShell or cmd.
@@ -967,6 +1012,9 @@ export TOKIMEKI_NAMESPACE='<namespace>'
 export TOKIMEKI_SESSION='<namespace>.<session>'
 export TOKIMEKI_SESSION_TOKEN='<session-token>'
 # optional: export TOKIMEKI_PASSCODE='<passcode>'
+# optional (allow remote child shells):
+# export TOKIMEKI_ALLOW_SPAWN='1'
+# export TOKIMEKI_TOKIAPI_ORIGIN='https://<your-gateway>'
 tokimeki claude`}
                   />
                   <p>
@@ -975,14 +1023,20 @@ tokimeki claude`}
                   </p>
                   <ul className="space-y-2">
                     <li>
-                      Built-in commands: <Code>tokimeki claude</Code>, <Code>tokimeki pi</Code>, and{" "}
-                      <Code>tokimeki run -- &lt;cmd&gt;</Code> for any other TUI command.
+                      Built-in ACP catalog (14 apps + aliases): <Code>claude</Code>, <Code>pi</Code>,{" "}
+                      <Code>codex</Code>, <Code>gemini</Code>, <Code>cursor</Code>,{" "}
+                      <Code>aider</Code>, <Code>opencode</Code>, <Code>goose</Code>,{" "}
+                      <Code>amp</Code>, <Code>kimi</Code>, <Code>qoder</Code>,{" "}
+                      <Code>codebuddy</Code>, <Code>zcode</Code>, <Code>omp</Code>, plus{" "}
+                      <Code>tokimeki run -- &lt;cmd&gt;</Code> for any other command.
                     </li>
                     <li>
                       <Code>TOKIMEKI_CONFIG</Code> accepts the version 1 JSON envelope from{" "}
-                      <Code>tokimeki-config.json</Code> instead of the separate variables. Explicit
-                      environment variables win over config values. The downloaded file contains the
-                      same host credential as the command block — store or delete it like the block.
+                      <Code>tokimeki-config.json</Code> instead of the separate variables (including{" "}
+                      <Code>passcode</Code>, <Code>windowSize</Code>, <Code>allowSpawn</Code>,{" "}
+                      <Code>maxSpawnChildren</Code> and <Code>tokiapiOrigin</Code>). Explicit
+                      environment variables win over config values. Store or delete the file like
+                      the command block.
                     </li>
                     <li>
                       Tokimeki 0.1.12+ can import the displayed credential line with{" "}
@@ -992,41 +1046,53 @@ tokimeki claude`}
                     </li>
                     <li>
                       Press <Code>F12</Code> (or the configured invite key) in the host viewport to
-                      show the viewer-config overlay again, including the share web URL when one
-                      exists. The overlay contains the session token — treat it as a secret.
+                      open the connection menu (token, viewer config, live window resize, and share
+                      QR/URL when available). The menu contains the session token — treat it as a
+                      secret.
                     </li>
                     <li>
-                      Fixed-window TUIs default to <Code>TOKIMEKI_WINDOW_TUI=claude,pi</Code> at{" "}
-                      <Code>120x40</Code>; set <Code>TOKIMEKI_WINDOW=off</Code> for legacy
-                      resize behavior. <Code>TOKIMEKI_WINDOW_TUI</Code> also enables{" "}
-                      <Code>tokimeki &lt;cmd&gt;</Code> for those command names.
+                      Fixed-window TUIs default to the 14 catalog ACP commands at{" "}
+                      <Code>120x40</Code>; set <Code>TOKIMEKI_WINDOW=off</Code> for legacy resize
+                      behavior. <Code>TOKIMEKI_WINDOW_TUI</Code> also enables{" "}
+                      <Code>tokimeki &lt;cmd&gt;</Code> for custom command names.
                     </li>
                   </ul>
                 </DocSubSection>
 
-                <DocSubSection id="tokimeki-host-web" title="From the web hub">
+                <DocSubSection id="tokimeki-host-web" title="From the web workspace">
                   <ol className="list-decimal space-y-2 pl-5">
                     <li>
-                      Open <Code>/tokimeki</Code>. Step 1 shows the install command and a “Skip next
-                      time” switch remembered by cookie.
+                      Open <Code>/tokimeki</Code> (or <Code>/tokimeki/host</Code> to open the Host
+                      dialog immediately). Click <Code>+</Code> next to any workspace — your
+                      personal <Code>&lt;namespace&gt;</Code> workspace when signed in,{" "}
+                      <Code>Anonymous</Code>, or a custom workspace — and choose{" "}
+                      <span className="font-medium text-foreground">Host</span>.
                     </li>
                     <li>
-                      In step 2 choose <span className="font-medium text-foreground">Host</span>,
-                      then pick Platform / Shell / ACP. Both signed-in and anonymous hosts can
-                      expand Passcode (6 digits) and Advanced (window size). Signed-in hosts can
-                      additionally expand Session (name and token) and get browser access,
-                      viewer/listener mode, and share-link TTL 1h / 8h / 24h / 7d.
+                      Pick Platform / Shell / ACP command, plus optional{" "}
+                      <span className="font-medium text-foreground">Passcode</span> (6 digits),{" "}
+                      <span className="font-medium text-foreground">Window size</span> presets (
+                      <Code>120×40</Code>, <Code>60×48</Code> portrait, <Code>120×18</Code>{" "}
+                      landscape, etc.), and{" "}
+                      <span className="font-medium text-foreground">Remote shell spawn</span>{" "}
+                      (<Code>TOKIMEKI_ALLOW_SPAWN=1</Code> + <Code>TOKIMEKI_TOKIAPI_ORIGIN</Code>).
+                      Signed-in personal hosts also get custom session naming, browser access,
+                      viewer/listener mode, and share-link TTL presets (<Code>1h</Code> /{" "}
+                      <Code>8h</Code> / <Code>24h</Code> / <Code>7d</Code>).
                     </li>
                     <li>
-                      Anonymous visitors get a 4-character namespace and a Host JWT valid for 24
-                      hours by default (<Code>TOKIMEKI_ANON_HOST_TTL_SECONDS</Code>); they can
-                      still enable a passcode and pick a window size.
+                      Opening <Code>+ → Host</Code> on the <Code>Anonymous</Code> workspace creates
+                      an ephemeral 4-character anonymous host (<Code>POST /api/tokimeki/anon-host</Code>,
+                      24-hour default TTL) even while signed in, letting you mix personal and
+                      anonymous sessions in the same split layout.
                     </li>
                     <li>
-                      Step 3 shows the command, the share link, a credential-file line (0.1.12+),
-                      and a version 1 <Code>tokimeki-config.json</Code> download. The browser only
-                      generates credentials and the command — the PTY itself still runs in your
-                      terminal.
+                      Copy the multi-line start script, credential line, or version 1{" "}
+                      <Code>tokimeki-config.json</Code> download (plus share link and QR code), then
+                      click <span className="font-medium text-foreground">Wait in Workspace</span>{" "}
+                      to mount the session card with its <Code>expiresAt</Code> badge while you
+                      launch the CLI. The browser only generates credentials and commands — the PTY
+                      runs on your machine.
                     </li>
                   </ol>
                 </DocSubSection>
@@ -1035,8 +1101,12 @@ tokimeki claude`}
               <DocItem id="tokimeki-attach" title="Attach to a session">
                 <DocSubSection id="tokimeki-attach-cli" title="From the CLI">
                   <CodeBlock
-                    label="bash / zsh"
-                    code={`export TOKIMEKI_RELAY_URL='wss://relay.example.com'
+                    label="bash / zsh — quick share URL or manual variables"
+                    code={`# Quick attach with a TokiAPI share link (0.1.5+):
+tokimeki attach "https://<your-platform-origin>/#t-<code>"
+
+# Or manual variables:
+export TOKIMEKI_RELAY_URL='wss://relay.example.com'
 export TOKIMEKI_SESSION='<namespace>.<session>'
 export TOKIMEKI_SESSION_TOKEN='<session-token>'
 # optional: export TOKIMEKI_PASSCODE='<passcode>'
@@ -1047,8 +1117,9 @@ tokimeki attach --listen`}
                   />
                   <ul className="space-y-2">
                     <li>
-                      Attach needs only the relay URL, session name and session token — not the host
-                      token or namespace.
+                      Attach needs only a share URL (exchanged via{" "}
+                      <Code>POST /api/tokimeki/attach/cli</Code>) or the relay URL, session name and
+                      session token — never the host token or namespace.
                     </li>
                     <li>
                       All viewers share control. <Code>--listen</Code> sends periodic ANSI snapshots
@@ -1057,59 +1128,97 @@ tokimeki attach --listen`}
                     <li>
                       The host&apos;s <Code>TOKIMEKI_CONFIG</Code> JSON can be used instead of the
                       three variables; a passcode-protected session also needs{" "}
-                      <Code>TOKIMEKI_PASSCODE</Code>.
+                      <Code>TOKIMEKI_PASSCODE</Code> (or <Code>--passcode</Code>).
                     </li>
                   </ul>
                 </DocSubSection>
 
                 <DocSubSection id="tokimeki-attach-web" title="From the browser">
                   <p>
-                    Open the share link itself — it uses the platform/console origin, not the API
-                    origin: <Code>https://&lt;your-platform-origin&gt;/#t-&lt;code&gt;</Code>. The
-                    proxy injects a short-lived Session JWT server-side, so the browser never sees
-                    it; TURN credentials are stripped from the relay messages.
+                    Two browser surfaces share the same relay-only proxy and terminal stack (the
+                    proxy injects a short-lived Session JWT server-side and strips TURN credentials):
                   </p>
                   <ul className="space-y-2">
                     <li>
-                      If the host set a passcode, enter the 6 digits in the viewer. The passcode is
-                      remembered for the current browser tab only.
+                      <span className="font-medium text-foreground">
+                        <Code>/tokimeki</Code> Multi-Session Workspace (recommended):
+                      </span>{" "}
+                      collapsible <Code>&lt;namespace&gt;</Code>, <Code>Anonymous</Code>, and custom
+                      workspaces; 5 split layouts (<Code>1</Code>, <Code>2-col</Code>,{" "}
+                      <Code>2-row</Code>, <Code>3-col</Code>, <Code>2×2</Code>) with resizable
+                      dividers and drag-and-drop; live session <Code>expiresAt</Code> badges; and
+                      one-click <span className="font-medium text-foreground">New Shell</span>{" "}
+                      spawning (for hosts started with <Code>--allow-spawn</Code>) that auto-expands
+                      the split layout and inherits the parent&apos;s tab passcode automatically.
                     </li>
                     <li>
-                      Viewer and listener links are created in{" "}
-                      <Code>/meki/sessions</Code>; a listener link is read-only.
+                      <span className="font-medium text-foreground">
+                        <Code>/#t-&lt;code&gt;</Code> Standalone Viewer:
+                      </span>{" "}
+                      opens directly from any share link or QR code on your platform origin. Click{" "}
+                      <span className="font-medium text-foreground">Open in Workspace</span> to hand
+                      the session into <Code>/tokimeki#import=&lt;code&gt;</Code> (fragment-only, so
+                      the invite code never enters query strings or server logs).
                     </li>
                     <li>
-                      The attach ticket cookie is origin-wide: opening two different share links in
-                      the same browser profile can overwrite the pending ticket.
+                      <span className="font-medium text-foreground">
+                        Unified 44px Mobile &amp; Agent Keypad:
+                      </span>{" "}
+                      both <Code>/tokimeki</Code> and <Code>/#t-&lt;code&gt;</Code> share a 3-layer
+                      touch deck (<Code>Keys</Code> / <Code>Agent</Code> / <Code>Slash</Code>) with
+                      portrait (<Code>&lt; 680px</Code>) and landscape (<Code>&gt;= 680px</Code>)
+                      layouts, latched <Code>Ctrl</Code>/<Code>Alt</Code>/<Code>Shift</Code>, Agent
+                      shortcuts (<Code>^C</Code>, <Code>Esc×2</Code>, <Code>1·Yes</Code>,{" "}
+                      <Code>2·All</Code>, <Code>y↵</Code>, <Code>n↵</Code>, <Code>@file</Code>,{" "}
+                      <Code>!sh</Code>, <Code>/plan</Code>, <Code>/compact</Code>), a buffered
+                      multiline composer, and fit-screen / orientation controls.
+                    </li>
+                    <li>
+                      If the host set a passcode, enter the 6 digits in the viewer. Passcodes are
+                      remembered in tab-scoped <Code>sessionStorage</Code> only.
+                    </li>
+                    <li>
+                      Viewer and listener links can also be created in <Code>/meki/sessions</Code>;
+                      a listener link is read-only.
                     </li>
                   </ul>
                 </DocSubSection>
               </DocItem>
 
-              <DocItem id="tokimeki-dashboard" title="Dashboard and management">
+              <DocItem id="tokimeki-dashboard" title="Workspace & console">
                 <ul className="space-y-2">
                   <li>
-                    <Code>/tokimeki</Code> — the public hub: host/attach wizard, anonymous host,
-                    share links, TTL presets and a scannable QR code above the share link. Direct
-                    entries <Code>/tokimeki/host</Code> and <Code>/tokimeki/attach</Code> skip the
-                    install step and lock the matching action.
+                    <Code>/tokimeki</Code> — unified multi-session workspace with collapsible
+                    personal (<Code>&lt;namespace&gt;</Code>), <Code>Anonymous</Code> and custom
+                    workspaces, 5 split layouts, drag-and-drop panes, local-only storage
+                    (JSON backup/restore + clear), embedded Attach/Host dialog (including QR +
+                    config download), and remote <Code>New Shell</Code> spawning. Direct entries{" "}
+                    <Code>/tokimeki/host</Code> and <Code>/tokimeki/attach#t-&lt;code&gt;</Code>{" "}
+                    open the workspace with the matching dialog pre-selected.
+                  </li>
+                  <li>
+                    <Code>/#t-&lt;code&gt;</Code> — standalone single-session web terminal with
+                    one-click <span className="font-medium text-foreground">Open in Workspace</span>{" "}
+                    handoff (<Code>/tokimeki#import=&lt;code&gt;</Code>).
                   </li>
                   <li>
                     <Code>/meki</Code> — merged Tokimeki console overview: one-row namespace /
                     sessions / tokens stats (namespace copy) and capped session/token sections.
                   </li>
                   <li>
-                    <Code>/meki/sessions</Code> — signed-in hosts manage invites. New session offers
-                    Full session (host token + one-time share link + host command) or Share link
-                    only (invite-only); existing sessions use Share link (QR + one-time URL) or
-                    Command (per-shell attach). Revoking stops new redemptions only. Legacy{" "}
-                    <Code>/tokimeki/sessions</Code> redirects here.
+                    <Code>/meki/sessions</Code> — signed-in hosts manage invites (paginated, with
+                    active/revoked/expired filters). New session offers Full session (host token +
+                    one-time share link + host command) or Share link only (invite-only); existing
+                    sessions use Share link (QR + one-time URL) or Command (per-shell attach).
+                    Revoking stops new redemptions only. Legacy <Code>/tokimeki/sessions</Code>{" "}
+                    redirects here.
                   </li>
                   <li>
-                    <Code>/meki/tokens</Code> — issue long-lived master Host JWTs for CLI use. The
-                    plaintext token is shown once; the database keeps only metadata (no token or
-                    hash). There is no revocation list: rotate by creating a new token and replacing
-                    the old value. Legacy <Code>/tokimeki/tokens</Code> redirects here.
+                    <Code>/meki/tokens</Code> — issue long-lived master Host JWTs for CLI use, with
+                    copyable env and <Code>~/.tokimeki/config.json</Code> setup cards. The plaintext
+                    token is shown once; the database keeps only metadata (no token or hash). Rotate
+                    by creating a new token and replacing the old value. Legacy{" "}
+                    <Code>/tokimeki/tokens</Code> redirects here.
                   </li>
                 </ul>
 
@@ -1157,7 +1266,8 @@ tokimeki attach --listen`}
                       </TableCell>
                       <TableCell className="align-top">Public</TableCell>
                       <TableCell className="align-top">
-                        Redeem a share link with a one-time cookie.
+                        Redeem a share link with a one-time cookie; returns session metadata
+                        including <Code>expiresAt</Code> and <Code>passcodeRequired</Code>.
                       </TableCell>
                     </TableRow>
                     <TableRow>
@@ -1180,7 +1290,7 @@ tokimeki attach --listen`}
                       </TableCell>
                       <TableCell className="align-top">Public</TableCell>
                       <TableCell className="align-top">
-                        Anonymous host JWT and share URLs.
+                        Anonymous host JWT, optional <Code>passcodeRequired</Code>, and share URLs.
                       </TableCell>
                     </TableRow>
                     <TableRow>
@@ -1189,7 +1299,7 @@ tokimeki attach --listen`}
                       </TableCell>
                       <TableCell className="align-top">Host JWT</TableCell>
                       <TableCell className="align-top">
-                        Create a viewer/listener invite for a host session; returns{" "}
+                        Create a viewer/listener invite for a host or spawned child session; returns{" "}
                         <Code>webUrl</Code>, <Code>attachPageUrl</Code> and <Code>expiresAt</Code>.
                       </TableCell>
                     </TableRow>
@@ -1387,6 +1497,33 @@ tokimeki attach --listen`}
                     </TableRow>
                     <TableRow>
                       <TableCell className="align-top font-medium text-foreground">
+                        New Shell disabled in /tokimeki
+                      </TableCell>
+                      <TableCell className="align-top">
+                        The host was started without remote spawn opt-in, lacks{" "}
+                        <Code>TOKIMEKI_TOKIAPI_ORIGIN</Code>, is a spawned child shell, or runs an
+                        older CLI/relay (<Code>&lt; 0.1.14</Code>).
+                      </TableCell>
+                      <TableCell className="align-top">
+                        Upgrade to <Code>@limccn/tokimeki@0.1.14+</Code> and start the root host
+                        with <Code>--allow-spawn</Code> (or <Code>TOKIMEKI_ALLOW_SPAWN=1</Code> +{" "}
+                        <Code>TOKIMEKI_TOKIAPI_ORIGIN</Code>).
+                      </TableCell>
+                    </TableRow>
+                    <TableRow>
+                      <TableCell className="align-top font-medium text-foreground">
+                        404 on /messages/count_tokens
+                      </TableCell>
+                      <TableCell className="align-top">
+                        The model only resolves to OpenAI-dialect providers.
+                      </TableCell>
+                      <TableCell className="align-top">
+                        Add an Anthropic-dialect provider for that model; token counting is
+                        pass-through only.
+                      </TableCell>
+                    </TableRow>
+                    <TableRow>
+                      <TableCell className="align-top font-medium text-foreground">
                         Config changes have no effect
                       </TableCell>
                       <TableCell className="align-top">
@@ -1443,6 +1580,16 @@ tokimeki attach --listen`}
                     </TableRow>
                     <TableRow>
                       <TableCell className="align-top">
+                        <Code>POST /v1/messages/count_tokens</Code>
+                      </TableCell>
+                      <TableCell className="align-top">Anthropic Messages (pass-through)</TableCell>
+                      <TableCell className="align-top">
+                        Zero-billing token counting; routes to the first Anthropic-dialect candidate
+                        (<Code>404</Code> if OpenAI-only).
+                      </TableCell>
+                    </TableRow>
+                    <TableRow>
+                      <TableCell className="align-top">
                         <Code>POST /v1/embeddings</Code>
                       </TableCell>
                       <TableCell className="align-top">OpenAI</TableCell>
@@ -1467,6 +1614,16 @@ tokimeki attach --listen`}
                         <Code>/anthropic</Code>).
                       </TableCell>
                     </TableRow>
+                    <TableRow>
+                      <TableCell className="align-top">
+                        <Code>POST /anthropic/v1/messages/count_tokens</Code>
+                      </TableCell>
+                      <TableCell className="align-top">Anthropic Messages (pass-through)</TableCell>
+                      <TableCell className="align-top">
+                        Zero-billing token counting for the Anthropic SDK and Claude Code (alias:{" "}
+                        <Code>/anthropic/messages/count_tokens</Code>).
+                      </TableCell>
+                    </TableRow>
                   </TableBody>
                 </Table>
                 <h4 className="pt-2 text-sm font-semibold text-foreground">
@@ -1479,26 +1636,32 @@ tokimeki attach --listen`}
                     pinned by the gateway.
                   </li>
                   <li>
-                    On Anthropic-dialect convert paths, <Code>thread</Code> and{" "}
-                    <Code>safeguards</Code> are forwarded; non-stream responses return the upstream{" "}
-                    <Code>safeguard_results</Code> and real message <Code>id</Code>.
+                    On Anthropic-dialect convert paths, <Code>thread</Code>,{" "}
+                    <Code>safeguards</Code>, and resumable-message fields (<Code>resumption</Code>,{" "}
+                    <Code>stop_details</Code>, <Code>incomplete_content</Code>) are preserved;
+                    non-stream responses return the upstream <Code>safeguard_results</Code> and real
+                    message <Code>id</Code>.
                   </li>
                   <li>
                     On <Code>/v1/responses</Code> and <Code>/v1/chat/completions</Code>, interrupted
-                    tool calls are repaired server-side (synthetic tool result; orphan tool outputs
-                    are dropped).
+                    tool calls are repaired server-side across all five Responses tool-call pairs
+                    (synthetic tool result; orphan tool outputs are dropped).
                   </li>
                   <li>
-                    Paired server-side Responses items (<Code>computer_call</Code> /{" "}
-                    <Code>custom_tool_call</Code>) are dropped with a warning on convert paths;
-                    verbatim upstreams receive the raw body. The Responses API is stateless:{" "}
-                    <Code>previous_response_id</Code> and <Code>conversation</Code> return{" "}
-                    <Code>400</Code>.
+                    Native Responses <Code>verbatim</Code> upstreams receive the raw body directly.
+                    On convert paths, paired server-side items (<Code>computer_call</Code>,{" "}
+                    <Code>custom_tool_call</Code>, <Code>shell_call</Code>,{" "}
+                    <Code>local_shell_call</Code>, <Code>apply_patch_call</Code>) and{" "}
+                    <Code>compaction</Code> / <Code>compaction_summary</Code> /{" "}
+                    <Code>configuration_update</Code> / <Code>item_reference</Code> are dropped with
+                    a warning. The Responses API is stateless: <Code>previous_response_id</Code> and{" "}
+                    <Code>conversation</Code> return <Code>400</Code>.
                   </li>
                   <li>
-                    A request carrying <Code>thread</Code> that resolves only to OpenAI-dialect
-                    candidates returns <Code>400</Code> (fail-closed); multi-provider pools fall
-                    through to an Anthropic-dialect candidate when one exists.
+                    A request carrying <Code>thread</Code> or <Code>resumption</Code> that resolves
+                    only to OpenAI-dialect candidates returns <Code>400</Code> (fail-closed);
+                    multi-provider pools fall through to an Anthropic-dialect candidate when one
+                    exists.
                   </li>
                 </ul>
                 <p>Every proxy request authenticates with either header:</p>

@@ -34,7 +34,7 @@ OpenAI 兼容的 **AI API 网关**：单入口代理多家模型供应商（Open
 - `--dry-run` 旗标：`npm run deploy -- --dry-run` 只 build + 打印选中配置与将执行的远程命令（AC6 验证路径）。
 - **三条写配置陷阱**（详见 `wrangler.jsonc` 头注）：① 占位 id 是按钮期望的形态，本地 miniflare 不校验真实存在；② **`wrangler deploy --dry-run` 不校验 `[[queues.producers]]` 指向的队列是否存在**——dry-run 绿只证明配置结构合法，资源就绪以账号侧实查为准（`wrangler queues list` / `wrangler kv namespace list`）；③ **queue() 按队列名精确比对分流**——`BILLING_QUEUE_NAME` `[vars]` 必须与 producers 里 BILLING_QUEUE 的 `queue` 字面一致，漂移 = 计费批静默落进用量分支（不扣费且账上无痕），改队列名两处一起改（`tests/config-fork.test.ts` 钉此不变式）。
 - **Tokimeki 配置面**：`TOKIMEKI_JWT_ISSUER` / `TOKIMEKI_JWT_AUDIENCE` / `TOKIMEKI_JWT_TTL_SECONDS` / `TOKIMEKI_RELAY_URL` / `TOKIMEKI_ANON_HOST_TTL_SECONDS` 是非敏感 `[vars]`（缺省安全：issuer/relay 空，匿名 TTL 86400）；ES256 私钥仍走 `wrangler secret put`，键名已进 `tests/config-fork.test.ts` 的 secret 扫描（不得出现在任何 jsonc，含注释）。**隐式开关**：没有 `TOKIMEKI_ENABLED`；`TOKIMEKI_JWT_PRIVATE_JWK` 缺失/非法 = 功能关闭（`/api/config.tokimekiEnabled=false`；`/token`、`/invites*`、`/anon-host`、`/attach/cli` 503，`/api/tokimeki/jwks.json` 404）。`TOKIMEKI_RELAY_URL` 独立控制命令/链接生成与 WS 代理（空 = `relay_not_configured`）。
-- **Tokimeki 模块**（`src/routes/tokimeki/` + `/tokimeki` 向导 + `/meki` 合并控制台）：`/token`、`/tokens` 与公开 JWKS `/api/tokimeki/jwks.json`；`GET /namespace`、`POST/GET /invites`、`DELETE /invites/:id`、`POST /invites/:id/token`；公开 `POST /attach`（一次性 cookie）、`POST /attach/cli`（CLI Session JWT）、`GET /ws`（WS 代理，剥离 TURN，限流 `TOKIMEKI_WS_LIMIT` `1004`）、`POST /anon-host`（4 位 namespace + 双词 slug + 24h Host JWT + invite，限流 `TOKIMEKI_ANON_LIMIT` `1003`）、`POST /host/invite`（Host JWT 换取分享邀请）。invite 只存 code 哈希；`passcodeRequired` 只表示 D 的 passcode，不是 6–8 位 session token。Hub 渲染多行 env 启动命令，并提供 `tokimeki-config.json`（`TOKIMEKI_CONFIG` **v1** envelope）与 `0.1.12+` credential line 下载；旧路径 `/tokimeki/{sessions,tokens}` 重定向至 `/meki/{sessions,tokens}`。
+- **Tokimeki 模块**（`src/routes/tokimeki/` + `/tokimeki` 统一多 Session 工作台 + `/meki` 合并控制台）：`/token`、`/tokens` 与公开 JWKS `/api/tokimeki/jwks.json`；`GET /namespace`、`POST/GET /invites`、`DELETE /invites/:id`、`POST /invites/:id/token`；公开 `POST /attach`（一次性 cookie + 返回 `expiresAt`）、`POST /attach/cli`（CLI Session JWT）、`GET /ws`（WS 代理，剥离 TURN，限流 `TOKIMEKI_WS_LIMIT` `1004`）、`POST /anon-host`（4 位 namespace + 双词 slug + 24h Host JWT + 可选 `passcodeRequired` + invite，限流 `TOKIMEKI_ANON_LIMIT` `1003`）、`POST /host/invite`（Host JWT 换取分享邀请，支持主会话与 `spawn-shell` 子会话）。invite 只存 code 哈希；`passcodeRequired` 只表示 D 的 passcode，不是 6–8 位 session token。`/tokimeki` 整合了原向导与 `/tokimeki/workspace`（`/tokimeki/host`、`/tokimeki/attach` 保留深链），支持个人 `<namespace>` + `Anonymous` 混合模式、5 种分屏、本地 `localStorage` 零遥测存储、统一 44px 三层移动/Agent 按键栏、串行 `withAttachLock`、`/#t-<code>` → `/tokimeki#import=<code>` 零泄露转入，以及 `@limccn/tokimeki-protocol@0.1.14` 远程 `spawn-shell`；旧路径 `/tokimeki/{sessions,tokens}` 重定向至 `/meki/{sessions,tokens}`。
 - **`.npmrc` 把 `@limccn` 固定到 npmjs**：`@limccn/tokimeki-protocol` 是公开包，CI / Workers Builds 没有 GitHub Packages token；不要删除该文件或把 lockfile 的 `resolved` 改回 `npm.pkg.github.com`（会 401）。
 - 迁移形态：`drizzle/` 迁移用 **binding 名**引用（`wrangler d1 migrations apply DB --remote`）；`npm run deploy` 在 deploy 前自动执行。**D1 迁移只增不改**（保证 `wrangler rollback` 兼容旧版本）；回滚用 `wrangler rollback`，勿改已应用迁移。
 
@@ -45,7 +45,8 @@ OpenAI 兼容的 **AI API 网关**：单入口代理多家模型供应商（Open
 | `npm run dev` | Vite dev server（Worker + SPA，Miniflare 绑定；读 `wrangler.jsonc` + `.dev.vars`） |
 | `npm run build` | 构建 React SPA 到 `dist/`（vite 插件按 jsonc 的 assets 配置产 `dist/client`） |
 | `npm test` | Vitest 全量（Miniflare：D1/KV/Queues）；**全量须加 `--maxWorkers=2`**（并发 isolate OOM） |
-| `npm run typecheck` / `npm run lint` | 4 个 tsconfig 类型检查（含 `tsconfig.viewer-test.json`） / ESLint |
+| `npm run typecheck` / `npm run lint` | 5 个 tsconfig 类型检查（含 `tsconfig.viewer-test.json`、`tsconfig.ui-test.json`） / ESLint |
+| `npx vitest run --config vitest.ui.config.ts` | jsdom 前端组件测试（Tokimeki 工作台、Meki、Terminal 等） |
 | `npm run db:generate` / `db:migrate` / `db:seed` | Drizzle 迁移生成 / 本地应用（`--local --config wrangler.jsonc`）/ 本地种子价格表 |
 | `npm run render:modelcaps` | 重算 modelcap 档位（改 `MODELCAP_*` 常数或档位后手动跑） |
 | `npm run deploy` | `scripts/deploy.mjs`：build → 远程迁移 → `wrangler deploy`（自动选 jsonc/prod fork） |
@@ -178,9 +179,11 @@ git branch -d feat/<name>                          # ⑤ 删除
 | `POST /v1/embeddings` | OpenAI | 向量嵌入 |
 | `GET /v1/models` | OpenAI | 已配置模型列表 |
 | `POST /v1/messages` | 双协议自动探测 | Anthropic Messages **或** OpenAI Chat Completions——逐请求探测（硬信号，否则 `claude-*` → Anthropic / 其余 → OpenAI） |
+| `POST /v1/messages/count_tokens` | Anthropic Messages | 零计费 token 计数透传（路由到首个 Anthropic 方言候选，仅 OpenAI 候选时 `404`） |
 | `POST /v1/responses` | OpenAI Responses | Responses API（流式 SSE 无 `[DONE]` 终止符，遵循官方协议） |
 | `POST /anthropic/v1/messages` | Anthropic Messages | Anthropic Messages API——官方 Anthropic SDK 的 baseURL 目标 |
 | `POST /anthropic/messages` | Anthropic Messages | 上者的别名（无路径后缀的 SDK baseURL） |
+| `POST /anthropic/v1/messages/count_tokens` | Anthropic Messages | 零计费 token 计数透传（别名：`POST /anthropic/messages/count_tokens`） |
 
 错误格式跟随入口协议：`/v1/*` 各面用 OpenAI 风格 `{ "error": { "message": "..." } }`（含 Zod 校验失败），`/anthropic/*` 用 Anthropic 风格 `{ "type": "error", "error": { "type": ..., "message": ... } }`。`/v1/messages` 的错误跟随**探测结果**协议：探测为 Anthropic 的请求回 Anthropic 错误形态，探测为 OpenAI 的回 OpenAI 形态；混合两种协议的请求以 `400` 拒绝。
 

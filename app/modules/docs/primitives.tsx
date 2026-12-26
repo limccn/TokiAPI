@@ -56,7 +56,7 @@ export const DOC_NAV: readonly DocNavGroup[] = [
       { id: "tokimeki-install", label: "Install" },
       { id: "tokimeki-host", label: "Host a session" },
       { id: "tokimeki-attach", label: "Attach to a session" },
-      { id: "tokimeki-dashboard", label: "Dashboard" },
+      { id: "tokimeki-dashboard", label: "Workspace & console" },
     ],
   },
   {

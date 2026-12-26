@@ -12,6 +12,9 @@ export function SiteFooter({ signedIn }: MarketingChromeProps) {
           <Link to="/docs" className="text-muted-foreground transition-colors hover:text-foreground">
             Docs
           </Link>
+          <Link to="/tokimeki" className="text-muted-foreground transition-colors hover:text-foreground">
+            Tokimeki
+          </Link>
           <a
             href={GITHUB_URL}
             target="_blank"
