@@ -52,6 +52,7 @@ const createFormSchema = z.object({
   qpsLimit: z.coerce.number().int("Must be a whole number").min(1).max(100000),
   cacheEnabled: z.boolean(),
   cacheTtl: z.coerce.number().int("Must be a whole number").min(1).max(86400),
+  redactSecrets: z.boolean(),
 });
 
 const updateFormSchema = z
@@ -60,6 +61,7 @@ const updateFormSchema = z
     qpsLimit: z.coerce.number().int("Must be a whole number").min(1).max(100000).optional(),
     cacheEnabled: z.boolean().optional(),
     cacheTtl: z.coerce.number().int("Must be a whole number").min(1).max(86400).optional(),
+    redactSecrets: z.boolean().optional(),
   })
   .refine((v) => Object.keys(v).length > 0, {
     message: "Change at least one field",
@@ -90,6 +92,7 @@ function KeyFormDialog({ open, onOpenChange, editing, onSubmitted }: KeyFormDial
   const [qpsLimit, setQpsLimit] = useState("60");
   const [cacheEnabled, setCacheEnabled] = useState(false);
   const [cacheTtl, setCacheTtl] = useState("3600");
+  const [redactSecrets, setRedactSecrets] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<string, string>>>({});
 
   // 打开时同步初始值
@@ -101,6 +104,7 @@ function KeyFormDialog({ open, onOpenChange, editing, onSubmitted }: KeyFormDial
       setQpsLimit(String(editing?.qpsLimit ?? 60));
       setCacheEnabled(editing?.cacheEnabled ?? false);
       setCacheTtl(String(editing?.cacheTtl ?? 3600));
+      setRedactSecrets(editing?.redactSecrets ?? false);
       setErrors({});
     }
   }
@@ -116,6 +120,7 @@ function KeyFormDialog({ open, onOpenChange, editing, onSubmitted }: KeyFormDial
         qpsLimit: qpsLimit.length > 0 ? qpsLimit : undefined,
         cacheEnabled,
         cacheTtl: cacheTtl.length > 0 ? cacheTtl : undefined,
+        redactSecrets,
       });
       if (!parsed.success) {
         setErrors(Object.fromEntries(parsed.error.issues.map((i) => [String(i.path[0] ?? "root"), i.message])));
@@ -128,7 +133,13 @@ function KeyFormDialog({ open, onOpenChange, editing, onSubmitted }: KeyFormDial
         // 错误显示在对话框底部
       }
     } else {
-      const parsed = createFormSchema.safeParse({ name, qpsLimit, cacheEnabled, cacheTtl });
+      const parsed = createFormSchema.safeParse({
+        name,
+        qpsLimit,
+        cacheEnabled,
+        cacheTtl,
+        redactSecrets,
+      });
       if (!parsed.success) {
         setErrors(Object.fromEntries(parsed.error.issues.map((i) => [String(i.path[0] ?? "root"), i.message])));
         return;
@@ -208,13 +219,22 @@ function KeyFormDialog({ open, onOpenChange, editing, onSubmitted }: KeyFormDial
             ) : null}
           </div>
         </div>
-        <label className="flex items-center gap-2 text-sm">
-          <Checkbox
-            checked={cacheEnabled}
-            onChange={(e) => setCacheEnabled(e.target.checked)}
-          />
-          Enable response caching
-        </label>
+        <div className="space-y-2">
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={cacheEnabled}
+              onChange={(e) => setCacheEnabled(e.target.checked)}
+            />
+            Enable response caching
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={redactSecrets}
+              onChange={(e) => setRedactSecrets(e.target.checked)}
+            />
+            Redact secrets in outbound prompts
+          </label>
+        </div>
         {fieldError(errors, "root") ? (
           <p className="text-xs text-destructive">{fieldError(errors, "root")}</p>
         ) : null}
@@ -411,6 +431,75 @@ await openai.responses.create({ model: "gpt-5.6-sol", input: "Hello" });`,
     sdk: (base) => `const anthropic = new Anthropic({ apiKey: "sk-xxxxxxxx", baseURL: "${base}" });
 await anthropic.messages.create({ model: "claude-sonnet-5", max_tokens: 1024, messages: [{ role: "user", content: "Hello" }] });`,
     note: "max_tokens is required by the Messages API; the SDK sends x-api-key and anthropic-version for you.",
+  },
+  {
+    label: "Claude Code",
+    basePath: "/anthropic",
+    endpoint: "env / ~/.claude/settings.json",
+    curl: (base) => `export ANTHROPIC_BASE_URL="${base}"
+export ANTHROPIC_AUTH_TOKEN="sk-xxxxxxxx"
+claude`,
+    sdk: (base) => `{
+  "env": {
+    "ANTHROPIC_BASE_URL": "${base}",
+    "ANTHROPIC_AUTH_TOKEN": "sk-xxxxxxxx",
+    "ANTHROPIC_MODEL": "claude-sonnet-5.6"
+  }
+}`,
+    note: "Point Claude Code at /anthropic (no trailing /v1).",
+  },
+  {
+    label: "Codex",
+    basePath: "/v1",
+    endpoint: "env / ~/.codex/config.toml",
+    curl: (base) => `export OPENAI_BASE_URL="${base}"
+export OPENAI_API_KEY="sk-xxxxxxxx"
+codex`,
+    sdk: (base) => `model_provider = "tokiapi"
+model = "gpt-6.3-astra"
+
+[model_providers.tokiapi]
+name = "TokiAPI"
+base_url = "${base}"
+env_key = "OPENAI_API_KEY"
+wire_api = "responses"`,
+    note: "Uses OpenAI Responses API (/v1/responses) with native streaming.",
+  },
+  {
+    label: "Pi Agent",
+    basePath: "/v1",
+    endpoint: "~/.pi/agent/models.json",
+    curl: () => `pi --model tokiapi/deepseek-v4.1-flash -p "Hello"`,
+    sdk: (base) => `{
+  "providers": {
+    "tokiapi": {
+      "name": "TokiAPI",
+      "baseUrl": "${base}",
+      "api": "openai-completions",
+      "apiKey": "sk-xxxxxxxx",
+      "models": [{ "id": "deepseek-v4.1-flash", "name": "DeepSeek V4.1 Flash", "input": ["text"], "contextWindow": 128000, "maxTokens": 8192 }]
+    }
+  }
+}`,
+    note: "Add under ~/.pi/agent/models.json and run `pi --list-models`.",
+  },
+  {
+    label: "OpenCode",
+    basePath: "/v1",
+    endpoint: "opencode.json",
+    curl: (base) => `export OPENAI_BASE_URL="${base}"
+export OPENAI_API_KEY="sk-xxxxxxxx"
+opencode`,
+    sdk: (base) => `{
+  "provider": {
+    "tokiapi": {
+      "npm": "@ai-sdk/openai-compatible",
+      "options": { "baseURL": "${base}", "apiKey": "sk-xxxxxxxx" },
+      "models": { "claude-sonnet-5.6": { "name": "Claude Sonnet 5.6" } }
+    }
+  }
+}`,
+    note: "Works with any OpenAI-compatible model mapped on your gateway.",
   },
 ];
 
@@ -772,7 +861,16 @@ export default function KeysPage() {
               <TableBody>
                 {filtered.map((key) => (
                   <TableRow key={key.id}>
-                    <TableCell className="font-medium">{key.name}</TableCell>
+                    <TableCell className="font-medium">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span>{key.name}</span>
+                        {key.redactSecrets ? (
+                          <Badge variant="outline" className="text-[10px]">
+                            Redacted
+                          </Badge>
+                        ) : null}
+                      </div>
+                    </TableCell>
                     <TableCell>
                       <code className="font-mono text-xs text-muted-foreground">{key.prefix}</code>
                     </TableCell>

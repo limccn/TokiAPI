@@ -13,6 +13,7 @@ import { pingProviderRoute } from "./procedures/ping";
 import { resetCircuitRoute } from "./procedures/reset-circuit";
 import { fetchModelsRoute } from "./procedures/fetch-models";
 import { creditsProviderRoute } from "./procedures/credits";
+import { syncBalancesRoute } from "./procedures/sync-balances";
 
 const app = new Hono<AppEnv>();
 
@@ -20,6 +21,7 @@ app.use("*", adminOnly());
 
 listProvidersRoute(app); // GET /
 listProviderPresetsRoute(app); // GET /presets（批次 5：preset 档案常量表，建档预填；design §2.4）
+syncBalancesRoute(app); // GET /balances & POST /sync-balances（手动批量查询支持余额的上游）
 createProviderRoute(app); // POST /
 updateProviderRoute(app); // PATCH /:id
 deleteProviderRoute(app); // DELETE /:id

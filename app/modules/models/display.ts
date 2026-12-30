@@ -101,7 +101,7 @@ export function modelTableColumns(isAdmin: boolean): ModelTableColumn[] {
 }
 
 export interface ModelBadge {
-  key: "free" | "hidden";
+  key: "free" | "hidden" | "retired";
   label: string;
   /** 语义色沿用 providers.tsx 的既有约定：success = 生效中的开关，muted = 收敛态（**不是** disabled）。 */
   variant: "success" | "muted";
@@ -124,7 +124,7 @@ export interface ModelBadge {
  *   「不是本表显示的价」；而 member 的表**就是**免费价，同一句话对他说恰好说反。
  */
 export function modelBadges(
-  item: Pick<ModelResponse, "freeMode" | "hiddenFromMembers">,
+  item: Pick<ModelResponse, "freeMode" | "hiddenFromMembers"> & { retired?: boolean },
   isAdmin: boolean,
 ): ModelBadge[] {
   const badges: ModelBadge[] = [];
@@ -144,6 +144,14 @@ export function modelBadges(
       label: "Hidden",
       variant: "muted",
       title: "Hidden from members: this row is omitted from the member price table — the model is still served",
+    });
+  }
+  if (isAdmin && item.retired) {
+    badges.push({
+      key: "retired",
+      label: "Retired",
+      variant: "muted",
+      title: "Retired on OpenRouter — automatically hidden from active views",
     });
   }
   return badges;

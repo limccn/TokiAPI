@@ -65,7 +65,7 @@ export function syncOpenrouterRoute(app: Hono<AppEnv>): void {
       orModels,
     );
 
-    // ③ 写库:UPDATE matched 行（5 价列 + updated_at;cached 缺源保留现值 → 拆两式）
+    // ③ 写库:UPDATE matched 行（5 价列 + retired=false + updated_at;cached 缺源保留现值 → 拆两式）
     let synced = 0;
     for (const u of plan.updates) {
       const setBase = {
@@ -73,6 +73,7 @@ export function syncOpenrouterRoute(app: Hono<AppEnv>): void {
         inputPriceLong: u.prices.long,
         outputPriceShort: u.prices.out,
         outputPriceLong: u.prices.out,
+        retired: false,
         updatedAt: new Date(),
       };
       const affected = await db
@@ -81,6 +82,19 @@ export function syncOpenrouterRoute(app: Hono<AppEnv>): void {
         .where(eq(models.model, u.model))
         .returning({ id: models.id });
       synced += affected.length;
+    }
+
+    // ③-b OpenRouter 目录已下线的模型自动标记 retired = true（仅在目录非空时执行，防空目录误伤）
+    let retired = 0;
+    if (orModels.length > 0) {
+      for (const modelName of plan.retire) {
+        const affected = await db
+          .update(models)
+          .set({ retired: true, updatedAt: new Date() })
+          .where(eq(models.model, modelName))
+          .returning({ id: models.id });
+        retired += affected.length;
+      }
     }
 
     // ④ 白名单缺行 INSERT（价取 OR;5 价列同规则,行默认 freeMode/hiddenFromMembers=false）。
@@ -125,7 +139,7 @@ export function syncOpenrouterRoute(app: Hono<AppEnv>): void {
     // 半完成态。重放安全（UPDATE 幂等、INSERT 跳过已存在行）,故不引入事务。
 
     // ⑤ 回显明细（含 skipped reasons;源 URL 供审计回溯）
-    const outcome: SyncOutcome = { synced, inserted, skipped: plan.skipped };
+    const outcome: SyncOutcome = { synced, inserted, retired, skipped: plan.skipped };
     logger.info("model_prices_synced", {
       ...outcome,
       skippedCount: plan.skipped.length,

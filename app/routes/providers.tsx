@@ -9,8 +9,12 @@
 // 表单规则与文本互转已移入 modules/providers/form.ts（三处入口共用一份，避免漂移）。
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { Pencil, Plus, Search, SlidersHorizontal, Trash2, Zap } from "lucide-react";
+import { Pencil, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, Zap } from "lucide-react";
 import { useProviders } from "@/modules/providers/hooks/use-providers";
+import {
+  useProviderBalances,
+  useSyncProviderBalances,
+} from "@/modules/providers/hooks/use-provider-balances";
 import { useUpdateProvider } from "@/modules/providers/hooks/use-update-provider";
 import { useDeleteProvider } from "@/modules/providers/hooks/use-delete-provider";
 import { useResetCircuit } from "@/modules/providers/hooks/use-reset-circuit";
@@ -50,9 +54,13 @@ const PAGE_SIZE = 20;
 export default function ProvidersPage() {
   const navigate = useNavigate();
   const providersQuery = useProviders();
+  const balancesQuery = useProviderBalances();
+  const syncBalances = useSyncProviderBalances();
   const updateProvider = useUpdateProvider();
   const deleteProvider = useDeleteProvider();
   const resetCircuit = useResetCircuit();
+
+  const balances = balancesQuery.data?.items ?? {};
 
   const [dialog, setDialog] = useState<DialogState>({ kind: "none" });
   const closeDialog = () => setDialog({ kind: "none" });
@@ -102,10 +110,24 @@ export default function ProvidersPage() {
           </HeaderPill>
         }
         actions={
-          <Button size="sm" onClick={() => void navigate("/providers/new")}>
-            <Plus aria-hidden="true" />
-            Add provider
-          </Button>
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={syncBalances.isPending}
+              onClick={() => syncBalances.mutate()}
+            >
+              <RefreshCw
+                className={syncBalances.isPending ? "animate-spin" : undefined}
+                aria-hidden="true"
+              />
+              {syncBalances.isPending ? "Syncing…" : "Sync balances"}
+            </Button>
+            <Button size="sm" onClick={() => void navigate("/providers/new")}>
+              <Plus aria-hidden="true" />
+              Add provider
+            </Button>
+          </>
         }
       />
 
@@ -170,6 +192,26 @@ export default function ProvidersPage() {
       <PageContainer>
       <Card className="overflow-hidden">
         <CardContent className="p-0">
+          {syncBalances.isError ? (
+            <div className="p-6 pb-0">
+              <p
+                role="alert"
+                className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+              >
+                {syncBalances.error.message}
+              </p>
+            </div>
+          ) : syncBalances.data ? (
+            <div className="p-6 pb-0">
+              <p
+                role="status"
+                className="rounded-md border border-muted bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
+              >
+                Synced {syncBalances.data.synced} balances
+                {syncBalances.data.failed > 0 ? ` (${syncBalances.data.failed} failed)` : ""}.
+              </p>
+            </div>
+          ) : null}
           {providersQuery.isLoading ? (
             <div className="flex h-40 items-center justify-center text-sm text-muted-foreground">
               Loading…
@@ -205,23 +247,58 @@ export default function ProvidersPage() {
                   {pageItems.map((provider) => (
                     <TableRow key={provider.id}>
                       <TableCell className="font-medium">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <VendorIcon
-                            preset={provider.preset}
-                            baseUrl={provider.baseUrl}
-                            type={provider.type}
-                          />
-                          <Link
-                            to={`/providers/${provider.id}`}
-                            className="hover:text-primary hover:underline"
-                          >
-                            {provider.name}
-                          </Link>
-                          {provider.preset ? (
-                            <Badge variant="muted" className="text-xs">
-                              {provider.preset}
-                            </Badge>
-                          ) : null}
+                        <div className="space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <VendorIcon
+                              preset={provider.preset}
+                              baseUrl={provider.baseUrl}
+                              type={provider.type}
+                            />
+                            <Link
+                              to={`/providers/${provider.id}`}
+                              className="hover:text-primary hover:underline"
+                            >
+                              {provider.name}
+                            </Link>
+                            {provider.preset ? (
+                              <Badge variant="muted" className="text-xs">
+                                {provider.preset}
+                              </Badge>
+                            ) : null}
+                          </div>
+                          {(() => {
+                            const entry = balances[String(provider.id)];
+                            if (!entry || !entry.supported) return null;
+                            if (!entry.ok) {
+                              return (
+                                <div className="pl-8 text-[11px] text-muted-foreground" title={entry.error}>
+                                  Balance error
+                                </div>
+                              );
+                            }
+                            if (entry.balance === null || entry.balance === undefined) return null;
+                            const currency = entry.currency ?? "USD";
+                            const isLow = currency === "USD" && entry.balance < 5;
+                            return (
+                              <div
+                                className={`flex items-center gap-1.5 whitespace-nowrap pl-8 font-mono text-xs ${
+                                  isLow
+                                    ? "font-semibold text-destructive"
+                                    : "text-muted-foreground"
+                                }`}
+                                title={entry.details}
+                              >
+                                <span>
+                                  {currency} {entry.balance.toFixed(2)}
+                                </span>
+                                {isLow ? (
+                                  <Badge variant="destructive" className="h-4 px-1 text-[10px]">
+                                    Low
+                                  </Badge>
+                                ) : null}
+                              </div>
+                            );
+                          })()}
                         </div>
                       </TableCell>
                       <TableCell className="hidden sm:table-cell">

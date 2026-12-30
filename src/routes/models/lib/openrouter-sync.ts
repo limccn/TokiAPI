@@ -112,6 +112,8 @@ export interface SyncOutcome {
   synced: number;
   /** 白名单新插的行数（行已存在时 0,幂等）。 */
   inserted: number;
+  /** 因 OpenRouter 下线自动标记为 retired 的行数。 */
+  retired: number;
   /** 未匹配/跳过的行明细（reason: 'no-slug' | 'missing-from-or' | 'no-text-pricing' | 'allowlist-missing-from-or'）。 */
   skipped: { model: string; reason: string }[];
 }
@@ -143,6 +145,8 @@ export function perMillion(raw: string | undefined): number | null {
 export interface SyncPlan {
   updates: { model: string; prices: { short: number; long: number; cached: number | null; out: number } }[];
   inserts: { model: string; slug: string; maxOutputTokens: number }[];
+  /** 有合法 OpenRouter slug 但目录已下线的模型（自动置 retired = true）。 */
+  retire: string[];
   skipped: { model: string; reason: string }[];
 }
 
@@ -152,6 +156,7 @@ export function buildSyncPlan(
 ): SyncPlan {
   const updates: SyncPlan["updates"] = [];
   const inserts: SyncPlan["inserts"] = [];
+  const retire: string[] = [];
   const skipped: SyncPlan["skipped"] = [];
   const dbSet = new Set(dbModels);
 
@@ -163,7 +168,7 @@ export function buildSyncPlan(
     catalog.set(id, m);
   }
 
-  // ① 库中已有行:逐行找 OR 价刷新
+  // ① 库中已有行:逐行找 OR 价刷新；OpenRouter 已下线则加入 retire 清单
   for (const model of dbModels) {
     const slug = gatewayModelToSlug(model);
     if (slug === null) {
@@ -172,6 +177,7 @@ export function buildSyncPlan(
     }
     const entry = catalog.get(slug);
     if (entry === undefined) {
+      retire.push(model);
       skipped.push({ model, reason: "missing-from-or" });
       continue;
     }
@@ -200,7 +206,7 @@ export function buildSyncPlan(
     inserts.push(row);
   }
 
-  return { updates, inserts, skipped };
+  return { updates, inserts, retire, skipped };
 }
 
 /** 数 → D1 REAL 字面量（去尾零;0.036 保持 0.036,不进科学计数）。 */

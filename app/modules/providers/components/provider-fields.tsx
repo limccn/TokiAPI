@@ -220,9 +220,16 @@ export interface ProviderAdvancedFieldsProps {
   value: ProviderFormState;
   onChange: (patch: Partial<ProviderFormState>) => void;
   errors: FieldErrors;
+  /** Number of keys currently stored in the encrypted multi-key pool (edit mode). */
+  apiKeysPoolCount?: number;
 }
 
-export function ProviderAdvancedFields({ value, onChange, errors }: ProviderAdvancedFieldsProps) {
+export function ProviderAdvancedFields({
+  value,
+  onChange,
+  errors,
+  apiKeysPoolCount,
+}: ProviderAdvancedFieldsProps) {
   const httpOptionsError = errors.httpOptions ?? null;
   return (
     <div className="space-y-5">
@@ -249,9 +256,16 @@ export function ProviderAdvancedFields({ value, onChange, errors }: ProviderAdva
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="provider-keys-pool" className="text-xs">
-            Multi-Key Pool (optional, one key per line)
-          </Label>
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="provider-keys-pool" className="text-xs">
+              Multi-Key Pool (optional, one key per line)
+            </Label>
+            {apiKeysPoolCount && apiKeysPoolCount > 0 ? (
+              <span className="rounded bg-primary/15 px-1.5 py-0.5 font-mono text-[11px] text-primary">
+                {apiKeysPoolCount} {apiKeysPoolCount === 1 ? "key" : "keys"} stored
+              </span>
+            ) : null}
+          </div>
           <Textarea
             id="provider-keys-pool"
             rows={3}

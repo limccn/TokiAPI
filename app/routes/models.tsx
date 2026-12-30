@@ -525,34 +525,44 @@ export default function ModelsPage() {
   const [search, setSearch] = useState("");
   const [vendorFilter, setVendorFilter] = useState<"all" | ModelVendorId>("all");
   const [kindFilter, setKindFilter] = useState<"all" | ModelKind>("all");
-  const [statusFilter, setStatusFilter] = useState<"all" | "paid" | "free" | "hidden" | "capped">("all");
+  const [statusFilter, setStatusFilter] = useState<
+    "active" | "all" | "paid" | "free" | "hidden" | "capped" | "retired"
+  >("active");
+
+  const activeItems = useMemo(() => items.filter((m) => !m.retired), [items]);
+  const retiredCount = items.length - activeItems.length;
 
   const vendorCounts = useMemo(() => {
     const counts = new Map<ModelVendorId, number>();
-    for (const m of items) {
+    for (const m of activeItems) {
       const v = inferModelVendor(m.model);
       counts.set(v, (counts.get(v) ?? 0) + 1);
     }
     return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
-  }, [items]);
+  }, [activeItems]);
 
   const kindCounts = useMemo(() => {
     const counts: Record<ModelKind, number> = { text: 0, image: 0, decision: 0, embedding: 0 };
-    for (const m of items) {
+    for (const m of activeItems) {
       counts[inferModelType(m.model)] += 1;
     }
     return counts;
-  }, [items]);
+  }, [activeItems]);
 
-  const freeCount = items.filter((m) => m.freeMode).length;
-  const paidCount = items.length - freeCount;
-  const hiddenCount = items.filter((m) => m.hiddenFromMembers).length;
-  const cappedCount = items.filter((m) => m.maxOutputTokens !== null).length;
+  const freeCount = activeItems.filter((m) => m.freeMode).length;
+  const paidCount = activeItems.length - freeCount;
+  const hiddenCount = activeItems.filter((m) => m.hiddenFromMembers).length;
+  const cappedCount = activeItems.filter((m) => m.maxOutputTokens !== null).length;
 
   const query = search.trim().toLowerCase();
   const filtered = items.filter((m) => {
     const vendor = inferModelVendor(m.model);
     const kind = inferModelType(m.model);
+    if (statusFilter === "retired") {
+      if (!m.retired) return false;
+    } else if (statusFilter !== "all") {
+      if (m.retired) return false;
+    }
     if (vendorFilter !== "all" && vendor !== vendorFilter) return false;
     if (kindFilter !== "all" && kind !== kindFilter) return false;
     if (statusFilter === "free" && !m.freeMode) return false;
@@ -726,7 +736,7 @@ export default function ModelsPage() {
             >
               {(
                 [
-                  { id: "all", label: `All (${items.length})`, icon: Layers },
+                  { id: "all", label: `All (${activeItems.length})`, icon: Layers },
                   { id: "text", label: `Text (${kindCounts.text})`, icon: MessageSquare },
                   { id: "image", label: `Image (${kindCounts.image})`, icon: Image },
                   { id: "decision", label: `Decision (${kindCounts.decision})`, icon: BrainCircuit },
@@ -763,7 +773,7 @@ export default function ModelsPage() {
                 value={vendorFilter}
                 onChange={(e) => setVendorFilter(e.target.value as "all" | ModelVendorId)}
               >
-                <option value="all">All providers ({items.length})</option>
+                <option value="all">All providers ({activeItems.length})</option>
                 {vendorCounts.map(([vendorId, count]) => (
                   <option key={vendorId} value={vendorId}>
                     {MODEL_VENDOR_META[vendorId].label} ({count})
@@ -772,19 +782,28 @@ export default function ModelsPage() {
               </Select>
               <Select
                 aria-label="Filter by status"
-                className="h-8 w-32 text-xs"
+                className="h-8 w-36 text-xs"
                 value={statusFilter}
                 onChange={(e) =>
                   setStatusFilter(
-                    e.target.value as "all" | "paid" | "free" | "hidden" | "capped",
+                    e.target.value as
+                      | "active"
+                      | "all"
+                      | "paid"
+                      | "free"
+                      | "hidden"
+                      | "capped"
+                      | "retired",
                   )
                 }
               >
-                <option value="all">All statuses</option>
+                <option value="active">Active ({activeItems.length})</option>
                 <option value="paid">Paid ({paidCount})</option>
                 <option value="free">Free ({freeCount})</option>
                 {isAdmin ? <option value="hidden">Hidden ({hiddenCount})</option> : null}
                 {isAdmin ? <option value="capped">Capped ({cappedCount})</option> : null}
+                {isAdmin ? <option value="retired">Retired ({retiredCount})</option> : null}
+                {isAdmin ? <option value="all">All ({items.length})</option> : null}
               </Select>
               <div className="relative min-w-40 flex-1 sm:w-48 sm:flex-none">
                 <Search
@@ -836,7 +855,11 @@ export default function ModelsPage() {
                 className="rounded-md border border-muted bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
               >
                 Synced {syncOpenrouter.data.synced} prices,{" "}
-                {syncOpenrouter.data.inserted} new models from OpenRouter
+                {syncOpenrouter.data.inserted} new models
+                {syncOpenrouter.data.retired > 0
+                  ? `, ${syncOpenrouter.data.retired} retired`
+                  : ""}{" "}
+                from OpenRouter
                 {syncOpenrouter.data.skipped.length > 0
                   ? ` (${syncOpenrouter.data.skipped.length} skipped)`
                   : ""}

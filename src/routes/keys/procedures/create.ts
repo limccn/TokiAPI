@@ -32,6 +32,7 @@ export function createKeyRoute(app: Hono<AppEnv>): void {
         qpsLimit: body.qpsLimit,
         cacheEnabled: body.cacheEnabled,
         cacheTtl: body.cacheTtl,
+        redactSecrets: body.redactSecrets,
       })
       .returning();
     if (!key) {
