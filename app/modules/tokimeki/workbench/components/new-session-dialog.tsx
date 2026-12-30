@@ -618,7 +618,7 @@ export function NewSessionDialog({
       onClick={onClose}
     >
       <div
-        className="flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
+        className="flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-border bg-card shadow-sm"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header + Attach/Host tabs */}
@@ -897,7 +897,7 @@ export function NewSessionDialog({
                     />
                     <span>Install CLI (Node.js ≥ 22.12)</span>
                   </span>
-                  <span className="font-mono text-[11px] text-muted-foreground">
+                  <span className="font-mono text-xs text-muted-foreground">
                     @limccn/tokimeki
                   </span>
                 </button>

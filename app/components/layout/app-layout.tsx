@@ -1,10 +1,12 @@
 // 应用主布局（M6 6.2）：受保护路由 + 侧边导航（member/admin 视角菜单隔离）。
 // 认证守卫：isMounted → isPending → 未登录重定向 /login；停用账号提示登出。
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   BarChart3,
   KeyRound,
   LayoutDashboard,
+  PanelLeftClose,
+  PanelLeftOpen,
   Server,
   Settings,
   ShieldCheck,
@@ -54,6 +56,7 @@ export function AppLayout() {
   const { isMounted, isPending, user } = useSession();
   const location = useLocation();
   const config = useApiConfig();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   // 手机号硬门禁的前端拦截（11-06-sms-alicloud-auth，PRD R19 / AC30）。
   // 判据只取 GET /api/me/profile（不受门禁影响、allowlist 内）—— 不从 session 推导：
@@ -117,28 +120,65 @@ export function AppLayout() {
   const visibleItems = NAV_ITEMS.filter((item) => !item.adminOnly || user.role === "admin");
 
   return (
-    <div className="min-h-screen">
+    <div className="min-h-screen bg-background">
       <div className="flex">
-        {/* 侧边栏（全宽度可见：<lg 为 w-16 图标栏，lg 起全宽；图标 title 提示） */}
-        <aside className="sticky top-0 flex h-screen w-16 shrink-0 flex-col border-r lg:w-60">
-          <div className="flex h-14 items-center justify-center border-b px-0 lg:justify-start lg:px-5">
-            <LinkBrand compact />
-            {/* GitHub 入口只在 lg+ 全宽侧栏显示；<lg 的 64px 图标栏放不下，也不占位。 */}
-            <a
+        {/* Workbench-style sidebar rail: <lg icon rail (w-14), lg+ collapsible (w-56 / w-14) */}
+        <aside
+          className={cn(
+            "sticky top-0 flex h-screen shrink-0 flex-col border-r border-border bg-[hsl(222_28%_6%)] transition-[width] duration-150",
+            sidebarCollapsed ? "w-14" : "w-14 lg:w-56",
+          )}
+        >
+          <div
+            className={cn(
+              "flex h-11 items-center border-b border-border px-2",
+              sidebarCollapsed ? "justify-center" : "justify-center lg:justify-between lg:px-3",
+            )}
+          >
+            <LinkBrand compact={sidebarCollapsed} />
+            <div
               className={cn(
-                buttonVariants({ variant: "ghost", size: "icon" }),
-                "ml-auto hidden lg:inline-flex",
+                "hidden items-center gap-0.5 lg:flex",
+                sidebarCollapsed && "lg:hidden",
               )}
-              href={GITHUB_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="TokiAPI on GitHub (opens in a new tab)"
-              title="TokiAPI on GitHub"
             >
-              <GithubMark />
-            </a>
+              <a
+                className={cn(
+                  buttonVariants({ variant: "ghost", size: "icon" }),
+                  "size-7 text-muted-foreground hover:text-foreground",
+                )}
+                href={GITHUB_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="TokiAPI on GitHub (opens in a new tab)"
+                title="GitHub"
+              >
+                <GithubMark className="size-3.5" />
+              </a>
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(true)}
+                aria-label="Collapse sidebar"
+                title="Collapse sidebar"
+                className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <PanelLeftClose className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
           </div>
-          <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="Main navigation">
+
+          <nav className="flex-1 space-y-0.5 overflow-y-auto p-2" aria-label="Main navigation">
+            {sidebarCollapsed ? (
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(false)}
+                aria-label="Expand sidebar"
+                title="Expand sidebar"
+                className="mb-1 hidden size-9 w-full items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:flex"
+              >
+                <PanelLeftOpen className="size-4" aria-hidden="true" />
+              </button>
+            ) : null}
             {visibleItems.map((item) => (
               <NavLink
                 key={item.to}
@@ -147,33 +187,34 @@ export function AppLayout() {
                 title={item.label}
                 className={({ isActive }) =>
                   cn(
-                    "flex items-center justify-center gap-3 rounded-md px-0 py-2 text-sm font-medium transition-colors lg:justify-start lg:px-3",
+                    "flex items-center justify-center gap-2.5 rounded-md px-0 py-1.5 text-sm font-medium transition-colors",
+                    !sidebarCollapsed && "lg:justify-start lg:px-2.5",
                     isActive
                       ? "bg-primary/15 text-primary"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                      : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
                   )
                 }
               >
-                <span className="[&_svg]:size-4">{item.icon}</span>
-                <span className="hidden lg:inline">{item.label}</span>
+                <span className="shrink-0 [&_svg]:size-4">{item.icon}</span>
+                <span className={cn("hidden truncate", !sidebarCollapsed && "lg:inline")}>
+                  {item.label}
+                </span>
               </NavLink>
             ))}
           </nav>
-          <div className="border-t p-3">
-            <div className="flex justify-center lg:hidden">
+
+          <div className="border-t border-border p-2">
+            <div className={cn("flex justify-center", !sidebarCollapsed && "lg:hidden")}>
               <UserButton compact />
             </div>
-            <div className="hidden lg:block">
+            <div className={cn("hidden", !sidebarCollapsed && "lg:block")}>
               <UserButton />
             </div>
           </div>
         </aside>
 
-        {/* 主内容 */}
+        {/* Main workspace */}
         <main className="min-w-0 flex-1">
-          {/* 首登赠金引导弹窗（09-16-first-login-welcome）：挂在已认证分支内，
-              未登录/停用账号已在上方 return，不会挂载（避免无谓的 401 查询）。
-              组件自身处理 isPending/isError/无赠金 → 不渲染，不阻塞页面。 */}
           <WelcomeDialog />
           <Outlet />
         </main>
@@ -185,11 +226,11 @@ export function AppLayout() {
 function LinkBrand({ compact = false }: { compact?: boolean }) {
   return (
     <NavLink to="/dashboard" className="flex items-center gap-2" title="TokiAPI">
-      <ShieldCheck className="size-5 shrink-0 text-primary" aria-hidden="true" />
+      <ShieldCheck className="size-4 shrink-0 text-primary" aria-hidden="true" />
       <span
         className={cn(
           "text-sm font-semibold tracking-tight",
-          compact ? "hidden lg:inline" : "inline",
+          compact ? "hidden" : "hidden lg:inline",
         )}
       >
         TokiAPI

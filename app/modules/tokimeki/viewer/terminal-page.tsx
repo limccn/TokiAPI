@@ -67,7 +67,7 @@ type Phase = "connecting" | "passcode" | "live" | "invalid-link" | "error";
 const MIN_PASSCODE_LENGTH = 6;
 const TEXT_ENCODER = new TextEncoder();
 const FLOAT_BUTTON_CLASS =
-  "flex size-10 items-center justify-center rounded-lg border border-border/90 bg-card/90 text-foreground/85 shadow-md active:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "flex size-10 items-center justify-center rounded-lg border border-border/90 bg-card/90 text-foreground/85 shadow-sm active:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function codeFromHash(): string | null {
   const hash = window.location.hash;
@@ -603,7 +603,7 @@ export default function TerminalPage() {
           </a>
         </header>
         <div className="flex flex-1 items-center justify-center p-6">
-          <div className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-6 text-center shadow-xl">
+          <div className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-6 text-center shadow-sm">
             <div className="mx-auto flex size-10 items-center justify-center rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-400">
               <AlertTriangle className="size-5" aria-hidden="true" />
             </div>
@@ -664,7 +664,7 @@ export default function TerminalPage() {
         <div className="flex flex-1 items-center justify-center p-6">
           <form
             onSubmit={submitPasscode}
-            className="w-full max-w-sm space-y-4 rounded-xl border border-border bg-card p-6 shadow-xl"
+            className="w-full max-w-sm space-y-4 rounded-xl border border-border bg-card p-6 shadow-sm"
           >
             <div className="flex items-center gap-2.5">
               <span className="flex size-8 items-center justify-center rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-400">
@@ -746,16 +746,16 @@ export default function TerminalPage() {
           <span className="truncate font-mono text-xs font-medium text-foreground">
             {attachInfo?.session ?? "tokimeki"}
           </span>
-          <span className="hidden shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground sm:inline-block">
-            {attachInfo?.mode ?? "viewer"} ·{" "}
+          <span className="hidden shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-xs text-muted-foreground sm:inline-block">
+            {attachInfo?.mode ?? "viewer"} /{" "}
             {hostOnline ? (viewerState === "live" ? "live" : viewerState) : "host offline"}
           </span>
           {expiry && (
             <span
               title={expiry.title}
-              className={`hidden shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] sm:inline-flex ${
+              className={`hidden shrink-0 items-center gap-1 rounded-sm px-1.5 py-0.5 font-mono text-xs sm:inline-flex ${
                 expiry.expired
-                  ? "bg-rose-500/15 text-rose-400"
+                  ? "bg-destructive/15 text-destructive"
                   : expiry.soon
                     ? "bg-amber-500/15 text-amber-300"
                     : "bg-muted text-muted-foreground"
@@ -766,14 +766,14 @@ export default function TerminalPage() {
             </span>
           )}
           <span className="sr-only sm:hidden">
-            {attachInfo?.mode ?? "viewer"} ·{" "}
+            {attachInfo?.mode ?? "viewer"} /{" "}
             {hostOnline ? (viewerState === "live" ? "live" : viewerState) : "host offline"}
           </span>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
           {fixedSize === null ? null : (
-            <span className="hidden rounded border border-border/80 bg-card px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground md:inline-block">
+            <span className="hidden rounded-sm border border-border/80 bg-card px-1.5 py-0.5 font-mono text-xs text-muted-foreground md:inline-block">
               {fixedSize.cols}×{fixedSize.rows}
             </span>
           )}
@@ -824,7 +824,7 @@ export default function TerminalPage() {
         </div>
         {showOverlay ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#070b12]/75 text-center text-foreground">
-            <div className="pointer-events-auto max-w-md space-y-3 rounded-xl border border-border bg-card/95 p-6 shadow-2xl">
+            <div className="pointer-events-auto max-w-md space-y-3 rounded-xl border border-border bg-card/95 p-6 shadow-sm">
               <p role="status" aria-live="polite" className="text-base font-medium">
                 {phase === "error"
                   ? "Connection failed"

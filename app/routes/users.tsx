@@ -38,7 +38,7 @@ import { formatDateTime, formatUsd } from "@/lib/format";
 import { copyToClipboard } from "@/lib/clipboard";
 import { buildInviteLink } from "@/lib/invite-link";
 import { PageContainer } from "@/components/layout/page-container";
-import { PageHeader } from "@/components/layout/page-header";
+import { HeaderPill, WorkbenchHeader } from "@/components/layout/workbench-header";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { GithubMark } from "@/components/ui/github-mark";
@@ -46,7 +46,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { ErrorState, EmptyState } from "@/components/ui/states";
 import {
   Table,
@@ -61,11 +61,11 @@ const inviteFormSchema = z.object({
   expiresInDays: z.coerce.number().int().min(1, "At least 1 day").max(90, "At most 90 days"),
 });
 
-/** Invite codes 客户端分页：每页 6 条（grid 3 列 × 2 行，移动端 1 列 × 6 行）。 */
-const INVITE_PAGE_SIZE = 6;
+const INVITE_PAGE_SIZE = 20;
 
 export default function UsersPage() {
   const { user: sessionUser } = useSession();
+  const [activeTab, setActiveTab] = useState<"users" | "invites">("users");
 
   // ===== 列表筛选 =====
   const [searchDraft, setSearchDraft] = useState("");
@@ -100,8 +100,9 @@ export default function UsersPage() {
   /** 最近一次成功复制的邀请码（对应卡片/弹窗的 copy 按钮切成对勾图标，2s 复位）。 */
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
-  // ===== Invite codes 客户端分页状态（slice 逻辑见 invites 派生区） =====
   const [invitePage, setInvitePage] = useState(0);
+  const [inviteStatusFilter, setInviteStatusFilter] = useState<"all" | "active" | "used" | "expired">("all");
+  const [inviteSearch, setInviteSearch] = useState("");
 
   // ===== 用户删除（admin） =====
   const [deleteTarget, setDeleteTarget] = useState<UserResponse | null>(null);
@@ -148,10 +149,19 @@ export default function UsersPage() {
       .map((item) => item.id),
   );
 
-  // ===== Invite codes 客户端分页（后端上限 100 条，切片在客户端完成） =====
-  const maxInvitePage = Math.max(0, Math.ceil(invites.length / INVITE_PAGE_SIZE) - 1);
-  const safeInvitePage = Math.min(invitePage, maxInvitePage); // 总数变少时钳制
-  const pageInvites = invites.slice(
+  // ===== Invite codes 筛选与分页 =====
+  const activeInviteCount = invites.filter((i) => i.status === "active").length;
+  const usedInviteCount = invites.filter((i) => i.status === "used").length;
+  const expiredInviteCount = invites.filter((i) => i.status === "expired").length;
+  const inviteQuery = inviteSearch.trim().toLowerCase();
+  const filteredInvites = invites.filter((i) => {
+    if (inviteStatusFilter !== "all" && i.status !== inviteStatusFilter) return false;
+    if (!inviteQuery) return true;
+    return i.code.toLowerCase().includes(inviteQuery);
+  });
+  const maxInvitePage = Math.max(0, Math.ceil(filteredInvites.length / INVITE_PAGE_SIZE) - 1);
+  const safeInvitePage = Math.min(invitePage, maxInvitePage);
+  const pageInvites = filteredInvites.slice(
     safeInvitePage * INVITE_PAGE_SIZE,
     safeInvitePage * INVITE_PAGE_SIZE + INVITE_PAGE_SIZE,
   );
@@ -238,79 +248,262 @@ export default function UsersPage() {
   };
 
   return (
-    <PageContainer>
-      <PageHeader
+    <div className="flex min-h-screen flex-col">
+      <WorkbenchHeader
         title="Users"
-        description="Manage accounts, roles and invite codes (admin)"
+        badge={<HeaderPill>{totalUsers}</HeaderPill>}
         actions={
-          <Button onClick={() => setInviteOpen(true)}>
-            <ShieldPlus aria-hidden="true" />
-            Create invite
-          </Button>
+          <>
+            <div
+              role="tablist"
+              aria-label="Users section"
+              className="inline-flex items-center gap-0.5 rounded-md border border-border bg-card p-0.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "users"}
+                onClick={() => setActiveTab("users")}
+                className={`rounded-sm px-2.5 py-1 text-xs font-medium transition-colors ${
+                  activeTab === "users"
+                    ? "bg-primary/20 text-primary"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                }`}
+              >
+                Users ({totalUsers})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "invites"}
+                onClick={() => setActiveTab("invites")}
+                className={`rounded-sm px-2.5 py-1 text-xs font-medium transition-colors ${
+                  activeTab === "invites"
+                    ? "bg-primary/20 text-primary"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                }`}
+              >
+                Invites ({invites.length})
+              </button>
+            </div>
+            <Button size="sm" onClick={() => setInviteOpen(true)}>
+              <ShieldPlus aria-hidden="true" />
+              Create invite
+            </Button>
+          </>
         }
       />
 
-      {/* 邀请码区 */}
-      <Card className="mb-6">
-        <CardHeader>
-          <CardTitle>Invite codes</CardTitle>
-          <CardDescription>One-time codes required for email sign-up</CardDescription>
-        </CardHeader>
-        <CardContent>
+      {activeTab === "users" ? (
+        <div className="border-b border-border bg-card/40 px-4 py-2 md:px-6">
+          <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-2">
+            <div className="relative min-w-48 flex-1 sm:max-w-xs">
+              <Label htmlFor="user-search" className="sr-only">
+                Search
+              </Label>
+              <Search
+                className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                id="user-search"
+                className="h-8 pl-8 text-xs"
+                placeholder="Name or email…"
+                value={searchDraft}
+                onChange={(e) => setSearchDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") applyFilters();
+                }}
+              />
+            </div>
+            <Select
+              id="user-role"
+              aria-label="Filter by role"
+              className="h-8 w-32 text-xs"
+              value={roleDraft}
+              onChange={(e) => setRoleDraft(e.target.value)}
+            >
+              <option value="">All roles</option>
+              <option value="admin">Admin</option>
+              <option value="member">Member</option>
+            </Select>
+            <Select
+              id="user-status"
+              aria-label="Filter by status"
+              className="h-8 w-32 text-xs"
+              value={statusDraft}
+              onChange={(e) => setStatusDraft(e.target.value)}
+            >
+              <option value="">All statuses</option>
+              <option value="active">Active</option>
+              <option value="disabled">Disabled</option>
+            </Select>
+            <Button size="sm" variant="outline" onClick={applyFilters}>
+              Apply
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="border-b border-border bg-card/40 px-4 py-2 md:px-6">
+          <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2">
+            <div
+              role="group"
+              aria-label="Filter invites by status"
+              className="inline-flex flex-wrap items-center gap-0.5 rounded-md border border-border bg-card p-0.5"
+            >
+              {(
+                [
+                  { id: "all", label: `All (${invites.length})` },
+                  { id: "active", label: `Active (${activeInviteCount})` },
+                  { id: "used", label: `Used (${usedInviteCount})` },
+                  { id: "expired", label: `Expired (${expiredInviteCount})` },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={inviteStatusFilter === opt.id}
+                  onClick={() => {
+                    setInviteStatusFilter(opt.id);
+                    setInvitePage(0);
+                  }}
+                  className={`rounded-sm px-2.5 py-1 text-xs font-medium transition-colors ${
+                    inviteStatusFilter === opt.id
+                      ? "bg-primary/20 text-primary"
+                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {invites.length > 0 ? (
+              <div className="relative w-full sm:w-56">
+                <Search
+                  className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  aria-label="Search invite codes"
+                  className="h-8 pl-8 font-mono text-xs"
+                  placeholder="Search code…"
+                  value={inviteSearch}
+                  onChange={(e) => {
+                    setInviteSearch(e.target.value);
+                    setInvitePage(0);
+                  }}
+                />
+              </div>
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      <PageContainer>
+
+      {activeTab === "invites" ? (
+      <Card className="overflow-hidden">
+        <CardContent className="p-0">
           {invitesQuery.isLoading ? (
-            <p className="text-sm text-muted-foreground">Loading invites…</p>
+            <div className="flex h-40 items-center justify-center text-sm text-muted-foreground">
+              Loading…
+            </div>
           ) : invitesQuery.isError ? (
-            <ErrorState message={invitesQuery.error.message} onRetry={() => invitesQuery.refetch()} />
-          ) : invites.length === 0 ? (
-            <EmptyState title="No invite codes" description="Create one to let new members register." />
+            <div className="p-6">
+              <ErrorState message={invitesQuery.error.message} onRetry={() => invitesQuery.refetch()} />
+            </div>
+          ) : filteredInvites.length === 0 ? (
+            <div className="p-6">
+              <EmptyState
+                title={invites.length === 0 ? "No invite codes" : "No invite codes match"}
+                description={
+                  invites.length === 0 ? "Create one to let new members register." : undefined
+                }
+              />
+            </div>
           ) : (
             <>
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {pageInvites.map((invite) => (
-                  <div
-                    key={invite.id}
-                    className="flex items-center justify-between gap-2 rounded-md border p-3"
-                  >
-                    <div className="min-w-0">
-                      <code className="block truncate font-mono text-sm">{invite.code}</code>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        <Badge variant={invite.status === "active" ? "success" : "muted"}>{invite.status}</Badge>{" "}
-                        expires {formatDateTime(invite.expiresAt)}
-                      </p>
-                    </div>
-                    {/* 只有图标（批次 L，2026-09-21 用户裁决：copy 按钮统一去文字）。
-                        复制的是**邀请链接**（批次 U D28）；可访问名必须点名**是哪条**邀请码
-                        （aria-label 含码是探针唯一的行级定位器 —— 批次 R D23 三要件），
-                        否则屏幕阅读器只报一串同名的 "Copy invite link"。 */}
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8 shrink-0"
-                      onClick={() => handleCopy(invite.code)}
-                      disabled={invite.status !== "active"}
-                      aria-label={
-                        copiedCode === invite.code ? "Copied" : `Copy invite link ${invite.code}`
-                      }
-                    >
-                      {copiedCode === invite.code ? (
-                        <Check className="text-success" aria-hidden="true" />
-                      ) : (
-                        <Copy aria-hidden="true" />
-                      )}
-                    </Button>
-                  </div>
-                ))}
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Code</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="hidden md:table-cell">Created</TableHead>
+                      <TableHead>Expires</TableHead>
+                      <TableHead className="hidden sm:table-cell">Used</TableHead>
+                      <TableHead className="text-right">Link</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {pageInvites.map((invite) => (
+                      <TableRow key={invite.id}>
+                        <TableCell>
+                          <code className="font-mono text-xs font-medium text-foreground">
+                            {invite.code}
+                          </code>
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant={
+                              invite.status === "active"
+                                ? "success"
+                                : invite.status === "used"
+                                  ? "secondary"
+                                  : "muted"
+                            }
+                          >
+                            {invite.status}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="hidden whitespace-nowrap text-xs tabular-nums text-muted-foreground md:table-cell">
+                          {formatDateTime(invite.createdAt)}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+                          {formatDateTime(invite.expiresAt)}
+                        </TableCell>
+                        <TableCell className="hidden whitespace-nowrap text-xs tabular-nums text-muted-foreground sm:table-cell">
+                          {invite.usedAt ? formatDateTime(invite.usedAt) : "—"}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8"
+                            onClick={() => handleCopy(invite.code)}
+                            disabled={invite.status !== "active"}
+                            aria-label={
+                              copiedCode === invite.code
+                                ? "Copied"
+                                : `Copy invite link ${invite.code}`
+                            }
+                            title={copiedCode === invite.code ? "Copied" : "Copy invite link"}
+                          >
+                            {copiedCode === invite.code ? (
+                              <Check className="text-success" aria-hidden="true" />
+                            ) : (
+                              <Copy aria-hidden="true" />
+                            )}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
               </div>
-              {invites.length > INVITE_PAGE_SIZE ? (
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-sm text-muted-foreground">
-                    Showing {safeInvitePage * INVITE_PAGE_SIZE + 1}–
-                    {safeInvitePage * INVITE_PAGE_SIZE + pageInvites.length} of {invites.length}
+              {filteredInvites.length > INVITE_PAGE_SIZE ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground">
+                  <span className="tabular-nums">
+                    {safeInvitePage * INVITE_PAGE_SIZE + 1}–
+                    {safeInvitePage * INVITE_PAGE_SIZE + pageInvites.length} of{" "}
+                    {filteredInvites.length}
                   </span>
-                  <div className="flex gap-2">
+                  <div className="flex gap-1.5">
                     <Button
                       variant="outline"
                       size="sm"
+                      className="h-7"
                       disabled={safeInvitePage === 0}
                       onClick={() => setInvitePage(safeInvitePage - 1)}
                     >
@@ -319,6 +512,7 @@ export default function UsersPage() {
                     <Button
                       variant="outline"
                       size="sm"
+                      className="h-7"
                       disabled={safeInvitePage >= maxInvitePage}
                       onClick={() => setInvitePage(safeInvitePage + 1)}
                     >
@@ -331,6 +525,7 @@ export default function UsersPage() {
           )}
         </CardContent>
       </Card>
+      ) : null}
 
       {copyError ? (
         <p role="alert" className="mb-6 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
@@ -363,45 +558,9 @@ export default function UsersPage() {
       ) : null}
 
       {/* 用户列表 */}
-      <Card className="mb-6">
-        <CardHeader>
-          <CardTitle>User list</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="mb-4 grid gap-4 sm:grid-cols-3">
-            <div className="space-y-2">
-              <Label htmlFor="user-search">Search</Label>
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-                <Input
-                  id="user-search"
-                  className="pl-9"
-                  placeholder="Name or email"
-                  value={searchDraft}
-                  onChange={(e) => setSearchDraft(e.target.value)}
-                />
-              </div>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="user-role">Role</Label>
-              <Select id="user-role" value={roleDraft} onChange={(e) => setRoleDraft(e.target.value)}>
-                <option value="">All roles</option>
-                <option value="admin">Admin</option>
-                <option value="member">Member</option>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="user-status">Status</Label>
-              <Select id="user-status" value={statusDraft} onChange={(e) => setStatusDraft(e.target.value)}>
-                <option value="">All statuses</option>
-                <option value="active">Active</option>
-                <option value="disabled">Disabled</option>
-              </Select>
-            </div>
-          </div>
-          <div className="flex gap-2">
-            <Button onClick={applyFilters}>Apply</Button>
-          </div>
+      {activeTab === "users" ? (
+      <Card className="overflow-hidden">
+        <CardContent className="p-4">
 
           {/* 开关关闭且本页确有被拦的行时才出现（空集 = 这个部署上没人受影响，不必打扰） */}
           {blockedPromotionIds.size > 0 ? (
@@ -642,6 +801,7 @@ export default function UsersPage() {
           ) : null}
         </CardContent>
       </Card>
+      ) : null}
 
       {/* 创建邀请码对话框 */}
       <Dialog
@@ -812,6 +972,7 @@ export default function UsersPage() {
           </div>
         ) : null}
       </Dialog>
-    </PageContainer>
+      </PageContainer>
+    </div>
   );
 }

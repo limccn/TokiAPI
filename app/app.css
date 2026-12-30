@@ -4,30 +4,29 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --background: 222 47% 7%;
-  --foreground: 213 31% 91%;
-  --card: 222 44% 11%;
-  --card-foreground: 213 31% 91%;
-  --muted: 217 33% 17%;
-  --muted-foreground: 215 20% 65%;
-  --border: 217 33% 17%;
-  --input: 217 33% 20%;
-  --primary: 199 89% 60%;
-  --primary-foreground: 213 60% 12%;
-  --secondary: 217 33% 17%;
-  --secondary-foreground: 213 31% 91%;
-  --accent: 217 33% 17%;
-  --accent-foreground: 213 31% 91%;
-  --destructive: 0 84% 60%;
+  --background: 222 28% 7%;
+  --foreground: 214 24% 91%;
+  --card: 222 24% 10.5%;
+  --card-foreground: 214 24% 91%;
+  --muted: 220 20% 15%;
+  --muted-foreground: 215 16% 64%;
+  --border: 220 18% 18%;
+  --input: 220 18% 21%;
+  --primary: 202 76% 56%;
+  --primary-foreground: 215 45% 11%;
+  --secondary: 220 20% 15%;
+  --secondary-foreground: 214 24% 91%;
+  --accent: 220 20% 16%;
+  --accent-foreground: 214 24% 91%;
+  --destructive: 0 70% 56%;
   --destructive-foreground: 0 0% 98%;
-  --ring: 199 89% 60%;
-  --success: 142 71% 45%;
+  --ring: 202 76% 56%;
+  --success: 145 55% 44%;
   --radius: 0.5rem;
-  /* 公开页（/ 与 /docs）品牌蓝：取自 doc/icon.png 的量化采样（design.md §4）。
-     纯增量 token —— 不覆写 --primary，控制台观感零变化。 */
-  --brand: 203 88% 49%; /* #0F99ED */
-  --brand-hover: 195 84% 59%; /* #3DC1EE */
-  --brand-foreground: 213 60% 12%; /* 与 --primary-foreground 同值 */
+  /* 公开页（/ 与 /docs）品牌蓝：与 --primary 同色系收敛，保持克制。 */
+  --brand: 202 76% 52%;
+  --brand-hover: 200 76% 60%;
+  --brand-foreground: 215 45% 11%;
 }
 
 @theme inline {
@@ -67,21 +66,15 @@
     color: hsl(var(--foreground));
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   }
+  ::selection {
+    background-color: hsl(var(--primary) / 0.24);
+    color: hsl(var(--foreground));
+  }
 }
 
 /* Radix-style popover/scroll-lock 防布局偏移 + 稳定滚动条槽位（spec authentication.md 已知问题） */
 html {
   scrollbar-gutter: stable;
-}
-
-/* 公开页专用装饰：顶部居中的品牌蓝径向光晕（纯装饰，无动画；design.md §4）。
-   调用方负责 pointer-events-none + aria-hidden，且它不承载任何布局职责。 */
-.marketing-glow {
-  background-image: radial-gradient(
-    48rem 28rem at 50% -8rem,
-    hsl(var(--brand) / 0.16),
-    transparent 70%
-  );
 }
 
 /* 尊重 prefers-reduced-motion（spec quality.md） */

@@ -204,7 +204,7 @@ export function DropdownMenu({
                 onKeyDown={handlePanelKeyDown}
                 style={pos}
                 className={cn(
-                  "fixed z-50 w-56 rounded-md border bg-card p-1 shadow-lg outline-none",
+                  "fixed z-50 w-56 rounded-lg border bg-card p-1 shadow-sm outline-none",
                   className,
                 )}
               >

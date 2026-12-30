@@ -153,12 +153,12 @@ export function ShareSessionDialog({
         if (!open) onClose();
       }}
       title="Share session"
-      description={`${invite.session} · ${invite.mode === "listener" ? "Listener" : "Viewer"} · ${
+      description={`${invite.session} (${invite.mode === "listener" ? "Listener" : "Viewer"}, ${
         invite.allowWeb ? "Web on" : "Web off"
-      }`}
+      })`}
     >
       <div className="space-y-4">
-        <div role="group" aria-label="Share method" className="flex w-full gap-1 rounded-lg bg-muted p-0.5">
+        <div role="group" aria-label="Share method" className="flex w-full gap-0.5 rounded-md border border-border bg-background p-0.5">
           {(["link", "command"] as const).map((id) => {
             const label = id === "link" ? "Share link" : "Command";
             const commandDisabled = id === "command" && invite.status !== "active";
@@ -170,10 +170,10 @@ export function ShareSessionDialog({
                 disabled={commandDisabled}
                 onClick={() => selectTab(id)}
                 className={cn(
-                  "flex-1 rounded-md px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+                  "flex-1 rounded-sm px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
                   tab === id
-                    ? "bg-background font-medium text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground",
+                    ? "bg-primary/20 text-primary"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
                 {label}

@@ -53,15 +53,40 @@ export function CreateTokenDialog({ open, onOpenChange, onCreated }: CreateToken
       open={open}
       onOpenChange={onOpenChange}
       title="Create master token"
-      description="A long-lived Host JWT for the tokimeki relay. The secret is shown only once."
+      description="Host JWT for the tokimeki relay. Shown once."
+      footer={
+        <>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => onOpenChange(false)}
+            disabled={createToken.isPending}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            form="create-tokimeki-token-form"
+            size="sm"
+            disabled={createToken.isPending}
+          >
+            {createToken.isPending ? "Creating…" : "Create token"}
+          </Button>
+        </>
+      }
     >
-      <form onSubmit={(event) => void handleSubmit(event)} className="space-y-4" noValidate>
+      <form
+        id="create-tokimeki-token-form"
+        onSubmit={(event) => void handleSubmit(event)}
+        className="space-y-3"
+        noValidate
+      >
         {error === null ? null : (
-          <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
             {error}
           </p>
         )}
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           <Label htmlFor="tokimeki-token-name" className="text-xs">Name</Label>
           <Input
             id="tokimeki-token-name"
@@ -72,21 +97,8 @@ export function CreateTokenDialog({ open, onOpenChange, onCreated }: CreateToken
           />
         </div>
         <p className="text-xs text-muted-foreground">
-          Default lifetime is 30 days. There is no revocation list — a leaked token stays valid
-          until it expires or the signing key is rotated.
+          30-day lifetime. Cannot be revoked individually; rotate signing key to invalidate.
         </p>
-        <div className="flex justify-end gap-2">
-          <Button
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-            disabled={createToken.isPending}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" disabled={createToken.isPending}>
-            {createToken.isPending ? "Creating…" : "Create token"}
-          </Button>
-        </div>
       </form>
     </Dialog>
   );

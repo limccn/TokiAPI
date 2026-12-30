@@ -29,14 +29,17 @@ import {
 
 export default function DocsPage() {
   return (
-    <div className="mx-auto w-full max-w-6xl px-5 sm:px-6">
-      <div className="lg:grid lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-12">
-        <nav aria-label="On this page" className="pt-6 lg:sticky lg:top-20 lg:self-start lg:pt-10">
-          <details className="rounded-lg border bg-card/40 px-4 py-3 lg:hidden">
-            <summary className="cursor-pointer text-sm font-medium text-foreground">
+    <div className="mx-auto w-full max-w-6xl px-4 md:px-6">
+      <div className="lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-10">
+        <nav
+          aria-label="On this page"
+          className="pt-5 lg:sticky lg:top-11 lg:max-h-[calc(100vh-2.75rem)] lg:self-start lg:overflow-y-auto lg:border-r lg:border-border/60 lg:py-6 lg:pr-4"
+        >
+          <details className="rounded-lg border border-border bg-card px-3.5 py-2.5 lg:hidden">
+            <summary className="cursor-pointer text-xs font-medium text-foreground">
               On this page
             </summary>
-            <div className="mt-4">
+            <div className="mt-3">
               <NavItems />
             </div>
           </details>
@@ -45,14 +48,14 @@ export default function DocsPage() {
           </div>
         </nav>
 
-        <article className="min-w-0 max-w-3xl pb-16 pt-10">
-          <h1 className="text-3xl font-semibold tracking-tight text-foreground">Documentation</h1>
-          <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-            Point Claude Code, Codex CLI, Pi, OpenCode, Cursor or any OpenAI / Anthropic SDK at your
-            own TokiAPI gateway. Three steps, one key.
+        <article className="min-w-0 max-w-3xl pb-16 pt-6 lg:pt-8">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">Documentation</h1>
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+            Connect Claude Code, Codex CLI, Cursor, OpenCode, or any OpenAI / Anthropic SDK to your
+            TokiAPI gateway.
           </p>
 
-          <div className="mt-10 space-y-10">
+          <div className="mt-8 space-y-8">
             <DocSection id="start" title="Start here">
               <p>
                 TokiAPI is a self-hosted AI API gateway. It puts one OpenAI-compatible endpoint in
@@ -68,10 +71,10 @@ export default function DocsPage() {
               </p>
 
               <h3 className="pt-2 text-sm font-semibold text-foreground">What you get</h3>
-              <ul className="grid gap-3 sm:grid-cols-2">
+              <ul className="grid divide-y divide-border overflow-hidden rounded-lg border border-border bg-card sm:grid-cols-2 sm:divide-x">
                 {FEATURES.map((feature) => (
-                  <li key={feature.title} className="flex gap-2 rounded-lg border bg-card/50 p-3">
-                    <Check className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden="true" />
+                  <li key={feature.title} className="flex gap-2 p-3.5">
+                    <Check className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
                     <div>
                       <p className="text-sm font-medium text-foreground">{feature.title}</p>
                       <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
@@ -1542,6 +1545,7 @@ tokimeki attach --listen`}
                   The proxy entries are OpenAI-shaped under <Code>/v1</Code> and Anthropic-shaped
                   under <Code>/anthropic</Code>. All of them accept the same gateway key.
                 </p>
+                <div className="overflow-hidden rounded-lg border border-border bg-card">
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -1615,7 +1619,7 @@ tokimeki attach --listen`}
                       </TableCell>
                     </TableRow>
                     <TableRow>
-                      <TableCell className="align-top">
+                      <TableCell className="whitespace-nowrap align-top">
                         <Code>POST /anthropic/v1/messages/count_tokens</Code>
                       </TableCell>
                       <TableCell className="align-top">Anthropic Messages (pass-through)</TableCell>
@@ -1626,6 +1630,7 @@ tokimeki attach --listen`}
                     </TableRow>
                   </TableBody>
                 </Table>
+                </div>
                 <h4 className="pt-2 text-sm font-semibold text-foreground">
                   Protocol passthrough
                 </h4>

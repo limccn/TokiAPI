@@ -195,7 +195,7 @@ export function WorkbenchSidebar({
   return (
     <aside
       aria-label="Workspaces and sessions"
-      className="flex h-full w-full flex-col border-r border-border bg-[hsl(222_47%_6%)] text-foreground"
+      className="flex h-full w-full flex-col border-r border-border bg-[hsl(222_28%_6%)] text-foreground"
     >
       {/* Top bar: brand + search + new workspace */}
       <div className="shrink-0 border-b border-border/70 px-3 py-2.5">
@@ -289,7 +289,7 @@ export function WorkbenchSidebar({
           </button>
 
           {treeMenuOpen && (
-            <div className="absolute right-2 top-8 z-20 w-36 rounded-lg border border-border bg-card p-1 text-xs shadow-lg">
+            <div className="absolute right-2 top-8 z-20 w-36 rounded-lg border border-border bg-card p-1 text-xs shadow-sm">
               <button
                 type="button"
                 onClick={() => {
@@ -389,7 +389,7 @@ export function WorkbenchSidebar({
                   >
                     <span
                       className={cn(
-                        "flex size-5 shrink-0 items-center justify-center rounded-[5px] border text-[11px] font-semibold",
+                        "flex size-5 shrink-0 items-center justify-center rounded-sm border text-xs font-semibold",
                         workspaceAvatarTone(ws),
                       )}
                       aria-hidden="true"
@@ -400,7 +400,7 @@ export function WorkbenchSidebar({
                         ws.name.slice(0, 1).toUpperCase()
                       )}
                     </span>
-                    <span className="truncate text-[13px] font-medium">{ws.name}</span>
+                    <span className="truncate text-sm font-medium">{ws.name}</span>
                   </button>
 
                   <div className="flex shrink-0 items-center gap-0.5">
@@ -521,7 +521,7 @@ export function WorkbenchSidebar({
                                     aria-hidden="true"
                                   />
                                 )}
-                                <span className="truncate text-[13px] leading-snug">
+                                <span className="truncate text-sm leading-snug">
                                   {item.label}
                                 </span>
                                 {item.mode === "listener" && (
@@ -539,14 +539,14 @@ export function WorkbenchSidebar({
                               </button>
 
                               {mountedSlot !== null ? (
-                                <span className="shrink-0 rounded bg-primary/20 px-1.5 py-0.5 font-mono text-[10px] font-medium text-primary">
+                                <span className="shrink-0 rounded-sm bg-primary/20 px-1.5 py-0.5 font-mono text-xs font-medium text-primary">
                                   {paneSlotBadge(activeWorkspace.layout, mountedSlot)}
                                 </span>
                               ) : expiry ? (
                                 <span
                                   title={expiry.title}
                                   className={cn(
-                                    "shrink-0 font-mono text-[10px] tabular-nums group-hover/sess:hidden",
+                                    "shrink-0 font-mono text-xs tabular-nums group-hover/sess:hidden",
                                     expiry.expired
                                       ? "text-rose-400"
                                       : expiry.soon
@@ -557,7 +557,7 @@ export function WorkbenchSidebar({
                                   {expiry.label}
                                 </span>
                               ) : (
-                                <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground group-hover/sess:hidden">
+                                <span className="shrink-0 text-xs tabular-nums text-muted-foreground group-hover/sess:hidden">
                                   {formatCompactAge(item.lastConnectedAt)}
                                 </span>
                               )}
@@ -727,7 +727,7 @@ export function WorkbenchSidebar({
               <button
                 type="button"
                 onClick={onClearHistory}
-                className="text-[11px] text-muted-foreground hover:text-destructive"
+                className="text-xs text-muted-foreground hover:text-destructive"
               >
                 Clear
               </button>
@@ -737,7 +737,7 @@ export function WorkbenchSidebar({
           {historyOpen && (
             <div className="mt-1 space-y-1 px-1">
               {history.length === 0 ? (
-                <p className="px-2 py-1 text-[11px] text-muted-foreground/80">Empty</p>
+                <p className="px-2 py-1 text-xs text-muted-foreground/80">Empty</p>
               ) : (
                 history.map((item) => (
                   <div
@@ -746,9 +746,8 @@ export function WorkbenchSidebar({
                   >
                     <div className="min-w-0">
                       <div className="truncate font-medium text-foreground/90">{item.label}</div>
-                      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
                         <span className="truncate font-mono">{item.sessionSlug}</span>
-                        <span>·</span>
                         <span className="shrink-0">{formatCompactAge(item.lastConnectedAt)}</span>
                       </div>
                     </div>
@@ -830,11 +829,11 @@ export function WorkbenchSidebar({
       </div>
 
       {/* Bottom-left user account management */}
-      <div className="relative shrink-0 border-t border-border/80 bg-[hsl(222_47%_5%)] p-2.5">
+      <div className="relative shrink-0 border-t border-border/80 bg-[hsl(222_28%_5%)] p-2.5">
         {auth.isMounted && auth.user ? (
           <div>
             {accountMenuOpen && (
-              <div className="mb-2 space-y-1 rounded-lg border border-border bg-card p-1.5 text-xs shadow-lg">
+              <div className="mb-2 space-y-1 rounded-lg border border-border bg-card p-1.5 text-xs shadow-sm">
                 <Link
                   to="/meki"
                   className="flex items-center gap-2 rounded-md px-2 py-1.5 text-foreground hover:bg-muted"
@@ -875,12 +874,12 @@ export function WorkbenchSidebar({
                       {auth.user.name || auth.user.email}
                     </span>
                     {userNamespace && (
-                      <span className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground">
+                      <span className="shrink-0 rounded-sm bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground">
                         {userNamespace}
                       </span>
                     )}
                   </div>
-                  <div className="truncate text-[11px] text-muted-foreground">
+                  <div className="truncate text-xs text-muted-foreground">
                     {auth.user.email}
                   </div>
                 </div>

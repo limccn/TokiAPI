@@ -535,7 +535,7 @@ export function TerminalPaneLive({
       <header className="flex h-9 shrink-0 items-center justify-between gap-1.5 border-b border-border/80 bg-[hsl(222_44%_10%)] px-2.5">
         <div className="flex min-w-0 items-center gap-1.5">
           {slotTag && (
-            <span className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
+            <span className="shrink-0 rounded-sm bg-muted px-1 py-0.5 font-mono text-xs font-medium text-muted-foreground">
               {slotTag}
             </span>
           )}
@@ -567,7 +567,7 @@ export function TerminalPaneLive({
             <span
               title={expiry.title}
               className={cn(
-                "hidden shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] sm:inline-flex",
+                "hidden shrink-0 items-center gap-1 rounded-sm px-1.5 py-0.5 font-mono text-xs sm:inline-flex",
                 expiry.expired
                   ? "bg-rose-500/15 text-rose-400"
                   : expiry.soon
@@ -770,7 +770,7 @@ export function TerminalPaneLive({
 
             {(phase === "connecting" || phase === "error" || showOverlay) && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#070b12]/75 p-4 text-center">
-                <div className="pointer-events-auto max-w-xs space-y-2 rounded-lg border border-border bg-card/95 px-4 py-3 shadow-lg">
+                <div className="pointer-events-auto max-w-xs space-y-2 rounded-lg border border-border bg-card/95 px-4 py-3 shadow-sm">
                   <p role="status" aria-live="polite" className="text-xs font-medium text-foreground">
                     {phase === "error"
                       ? "Connection failed"
@@ -780,7 +780,7 @@ export function TerminalPaneLive({
                           ? "Reconnecting…"
                           : "Connecting…"}
                   </p>
-                  {detail && <p className="text-[11px] text-muted-foreground">{detail}</p>}
+                  {detail && <p className="text-xs text-muted-foreground">{detail}</p>}
                   {phase === "error" && (
                     <Button
                       type="button"

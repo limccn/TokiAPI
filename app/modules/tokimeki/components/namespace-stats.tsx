@@ -11,10 +11,10 @@ export interface NamespaceStatsProps {
 
 function CountColumn({ label, counts }: { label: string; counts: OverviewCounts }) {
   return (
-    <div className="min-w-0 border-l border-border px-2.5 py-3 first:border-l-0 sm:px-4">
+    <div className="min-w-0 border-l border-border px-3 py-3 first:border-l-0 sm:px-4">
       <p className="text-xs text-muted-foreground">{label}</p>
       <p className="mt-1 flex items-baseline gap-1.5">
-        <span className="text-lg font-semibold sm:text-xl">{counts.total}</span>
+        <span className="text-2xl font-semibold tracking-tight tabular-nums">{counts.total}</span>
         <span className="truncate text-xs text-muted-foreground">{counts.active} active</span>
       </p>
     </div>
@@ -25,11 +25,11 @@ export function NamespaceStats({ namespace, sessions, tokens }: NamespaceStatsPr
   return (
     <Card>
       <div className="grid grid-cols-[1.3fr_1fr_1fr]">
-        <div className="min-w-0 px-2.5 py-3 sm:px-4">
+        <div className="min-w-0 px-3 py-3 sm:px-4">
           <p className="text-xs text-muted-foreground">Namespace</p>
           <div className="mt-1 flex min-w-0 items-center gap-1.5">
             <code
-              className="truncate font-mono text-base font-semibold sm:text-xl"
+              className="truncate font-mono text-2xl font-semibold tracking-tight"
               title={namespace}
             >
               {namespace ?? "…"}

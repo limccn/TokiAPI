@@ -339,7 +339,6 @@ export default function LoginPage() {
   return (
     <AuthCard
       title="Sign in"
-      description="Access your gateway dashboard"
       footer={
         <>
           Don&apos;t have an account?{" "}
@@ -375,19 +374,16 @@ export default function LoginPage() {
       <form onSubmit={smsView ? handleVerify : handleSubmit} className="space-y-3" noValidate>
         {/* Email / Phone 分段控件（design §13.2）：aria-pressed 表达当前段；
             smsStatus === "off" 时不渲染 Phone（插件整段 404）。 */}
-        <div role="group" aria-label="Sign-in method" className="flex gap-1 rounded-lg bg-muted p-0.5">
+        <div role="group" aria-label="Sign-in method" className="flex gap-0.5 rounded-md border border-border bg-background p-0.5">
           <button
             type="button"
             aria-pressed={activeMethod === "email"}
             onClick={() => switchMethod("email")}
             className={cn(
-              // 焦点环与同表单的 Input/Select 同款（flush ring-2，无白色 offset）：
-              // 键盘用户靠它定位当前段。py-1.5 + 轨道 p-0.5 = 36px = h-9，段落控件
-              // 不会比它所控制的输入框更厚。
-              "flex-1 rounded-md px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "flex-1 rounded-sm px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               activeMethod === "email"
-                ? "bg-background font-medium text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground",
+                ? "bg-primary/20 text-primary"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground",
             )}
           >
             Email
@@ -398,13 +394,10 @@ export default function LoginPage() {
               aria-pressed={activeMethod === "phone"}
               onClick={() => switchMethod("phone")}
               className={cn(
-                // 焦点环与同表单的 Input/Select 同款（flush ring-2，无白色 offset）：
-              // 键盘用户靠它定位当前段。py-1.5 + 轨道 p-0.5 = 36px = h-9，段落控件
-              // 不会比它所控制的输入框更厚。
-              "flex-1 rounded-md px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "flex-1 rounded-sm px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 activeMethod === "phone"
-                  ? "bg-background font-medium text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground",
+                  ? "bg-primary/20 text-primary"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
               )}
             >
               Phone

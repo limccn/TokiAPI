@@ -227,7 +227,7 @@ export function TerminalPaneMock({
                 key={candidate.id}
                 type="button"
                 onClick={() => onPickSession(candidate.id)}
-                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-[11px] text-foreground hover:border-primary/60 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-xs text-foreground hover:border-primary/60 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <StatusDot status={candidate.status} />
                 <span className="max-w-[140px] truncate">{candidate.label}</span>
@@ -283,7 +283,7 @@ export function TerminalPaneMock({
       <header className="flex h-9 shrink-0 items-center justify-between gap-1.5 border-b border-border/80 bg-[hsl(222_44%_10%)] px-2.5">
         <div className="flex min-w-0 items-center gap-1.5">
           {slotTag && (
-            <span className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
+            <span className="shrink-0 rounded-sm bg-muted px-1 py-0.5 font-mono text-xs font-medium text-muted-foreground">
               {slotTag}
             </span>
           )}
@@ -291,7 +291,7 @@ export function TerminalPaneMock({
           <span className="truncate text-xs font-medium text-foreground">
             {session.label}
           </span>
-          <span className="hidden truncate font-mono text-[11px] text-muted-foreground xl:inline">
+          <span className="hidden truncate font-mono text-xs text-muted-foreground xl:inline">
             {session.sessionSlug}
           </span>
           {session.mode === "listener" && (
@@ -304,7 +304,7 @@ export function TerminalPaneMock({
             <span
               title={expiry.title}
               className={cn(
-                "hidden shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] sm:inline-flex",
+                "hidden shrink-0 items-center gap-1 rounded-sm px-1.5 py-0.5 font-mono text-xs sm:inline-flex",
                 expiry.expired
                   ? "bg-rose-500/15 text-rose-400"
                   : expiry.soon
@@ -436,7 +436,7 @@ export function TerminalPaneMock({
           <div
             ref={scrollRef}
             onClick={() => inputRef.current?.focus()}
-            className="flex-1 cursor-text overflow-y-auto px-3 py-2.5 font-mono text-[13px] leading-relaxed selection:bg-primary/30"
+            className="flex-1 cursor-text overflow-y-auto px-3 py-2.5 font-mono text-sm leading-relaxed selection:bg-primary/30"
           >
             {lines.map((line) => (
               <div
@@ -469,7 +469,7 @@ export function TerminalPaneMock({
                   onChange={(e) => setCommand(e.target.value)}
                   placeholder="Type command (/plan, /compact, help, ls)…"
                   aria-label={`Command input for ${session.label}`}
-                  className="min-w-0 flex-1 bg-transparent font-mono text-base text-foreground placeholder:text-muted-foreground/70 focus:outline-none sm:text-[13px]"
+                  className="min-w-0 flex-1 bg-transparent font-mono text-base text-foreground placeholder:text-muted-foreground/70 focus:outline-none sm:text-sm"
                 />
                 {!isTouchDevice && (
                   <button

@@ -24,7 +24,7 @@ export function MiniSegment<T extends string>({
       role="group"
       aria-label={ariaLabel}
       className={cn(
-        "inline-flex gap-1 rounded-lg bg-muted p-0.5",
+        "inline-flex gap-0.5 rounded-md border border-border bg-card p-0.5",
         block && "flex w-full [&>button]:flex-1",
       )}
     >
@@ -35,11 +35,11 @@ export function MiniSegment<T extends string>({
           aria-pressed={value === option.id}
           onClick={() => onChange(option.id)}
           className={cn(
-            "rounded-md px-2.5 py-1.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "rounded-sm px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             block && "px-3 py-1.5 text-sm",
             value === option.id
-              ? "bg-background font-medium text-foreground shadow-sm"
-              : "text-muted-foreground hover:text-foreground",
+              ? "bg-primary/20 text-primary"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground",
           )}
         >
           {option.label}

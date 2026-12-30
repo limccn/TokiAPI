@@ -1,22 +1,25 @@
-// /dashboard — 概览页（批次 J，2026-09-18 用户 5 点改造）。
-//
-// 结构自上而下：
-//   ① 账户三卡（Balance / API keys / Spend）三分栏；
-//   ② Time Filter 全宽**窄**卡：一行 `Filter:` + 4 个快捷窗口按钮（移动端允许换行），
-//      压到 ~58px —— 故不用 CardHeader/CardContent 的标准 p-6（CardContent 的 `pt-0`
-//      在 Tailwind 排序里晚于 `py-*`，传 `py-3` 盖不住它），改用普通 div 显式给内边距；
-//   ③ 3 组 × 2 = 6 卡（2 行 3 列）：Spend / Requests / Tokens 各「值卡 + 柱图卡」上下成对。
-//
-// **本批删除**原「Requests 主题」两张卡（请求柱图大卡 + Recent requests 明细表卡）——
-// 明细因此无人消费，useUsage 的 limit 收到 schema 下限 1。
-//
-// **两个 Spend 口径别混**：顶部那张是**账户累计消费**（全时段、独立端点、不随筛选变化），
-// 6 卡区那张是**当前窗口**的消费（随 Time Filter 变）。标签上「Spend」对「Spend — Today」
-// （默认窗口），是用户可分辨的 —— **改默认窗口时这句示例要跟着改**。
-import { useMemo, useState } from "react";
+// /dashboard — Asymmetric Developer Gateway Telemetry Workbench.
+// Left (8/12): interactive primary trend canvas (Spend / Requests / Tokens selector tabs + high-res BarChart + stats bar).
+// Right (4/12): account ledger KPIs + gateway endpoint copy card + quick links.
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { CircleDollarSign, Coins, Filter, KeyRound, TrendingUp, Wallet, Zap } from "lucide-react";
+import {
+  ArrowUpRight,
+  BarChart3,
+  BookOpen,
+  Check,
+  CircleDollarSign,
+  Coins,
+  Copy,
+  KeyRound,
+  Tag,
+  Terminal,
+  TrendingUp,
+  Wallet,
+  Zap,
+} from "lucide-react";
 import { useSession } from "@/hooks/use-session";
+import { useApiConfig } from "@/hooks/use-api-config";
 import { useUsage } from "@/modules/usage/hooks/use-usage";
 import { useLifetimeCost } from "@/modules/usage/hooks/use-lifetime-cost";
 import {
@@ -27,246 +30,420 @@ import {
 } from "@/modules/usage/range";
 import type { UsageRange } from "@/modules/usage/types";
 import { useKeys } from "@/modules/keys/hooks/use-keys";
+import { copyToClipboard } from "@/lib/clipboard";
 import { formatNumber, formatNumberCompact, formatUsd, formatUsdShort } from "@/lib/format";
-import { PageContainer } from "@/components/layout/page-container";
-import { PageHeader } from "@/components/layout/page-header";
+import { cn } from "@/lib/utils";
+import { HeaderPill, WorkbenchHeader } from "@/components/layout/workbench-header";
 import { BarChart } from "@/components/charts/bar-chart";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ErrorState } from "@/components/ui/states";
-import { Button, buttonVariants } from "@/components/ui/button";
 
-/** 柱图高度：与 usage 页的 `CHART_ROW_SIZE` 同值（app/routes/usage.tsx），保持两页观感一致。 */
-const CHART_HEIGHT = 152;
-
+type MetricKey = "cost" | "requests" | "tokens";
 type RangeOption = (typeof RANGE_OPTIONS)[number];
 
+const SHORT_RANGE_LABELS: Record<UsageRange, string> = {
+  today: "Today",
+  yesterday: "1d",
+  last14: "14d",
+  last30: "30d",
+};
+
 interface MetricSpec {
-  /** 同时是 buildRangeSeries 的 metric 取值。 */
-  metric: "requests" | "cost" | "tokens";
+  metric: MetricKey;
   label: string;
-  icon: React.ReactNode;
-  /** 柱图卡标题：随窗口变化（"Spend today" / "Spend per day" …），取自 RANGE_OPTIONS。 */
-  chartTitle: (option: RangeOption) => string;
+  icon: ReactNode;
   format: (value: number) => string;
 }
 
-/** 6 卡区的三组指标，**顺序即列序**（用户指定：Spend → requests → tokens）。
- *  格式化函数与 usage 页同名柱图一致（消费走 min2/max3 的紧凑美元、tokens 走紧凑计数）。 */
-const METRICS: MetricSpec[] = [
+const METRICS: readonly MetricSpec[] = [
   {
     metric: "cost",
     label: "Spend",
-    icon: <CircleDollarSign className="size-4" />,
-    chartTitle: (o) => o.costTitle,
+    icon: <CircleDollarSign className="size-3.5" aria-hidden="true" />,
     format: formatUsdShort,
   },
   {
     metric: "requests",
     label: "Requests",
-    icon: <Zap className="size-4" />,
-    chartTitle: (o) => o.title,
+    icon: <Zap className="size-3.5" aria-hidden="true" />,
     format: formatNumber,
   },
   {
     metric: "tokens",
     label: "Tokens",
-    icon: <Coins className="size-4" />,
-    chartTitle: (o) => o.tokensTitle,
+    icon: <Coins className="size-3.5" aria-hidden="true" />,
     format: formatNumberCompact,
   },
 ];
 
-function StatCard({
-  label,
-  value,
-  hint,
-  icon,
-}: {
-  label: string;
-  value: string;
-  hint?: string;
-  icon: React.ReactNode;
-}) {
+function EndpointCopyRow({ url }: { url: string }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    },
+    [],
+  );
+
+  const handleCopy = async () => {
+    const ok = await copyToClipboard(url);
+    if (!ok) return;
+    setCopied(true);
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
+    timerRef.current = window.setTimeout(() => setCopied(false), 1800);
+  };
+
   return (
-    <Card>
-      <CardContent className="flex items-start justify-between pt-6">
-        <div>
-          <p className="text-sm text-muted-foreground">{label}</p>
-          <p className="mt-1 text-2xl font-semibold tracking-tight">{value}</p>
-          {hint ? <p className="mt-1 text-xs text-muted-foreground">{hint}</p> : null}
-        </div>
-        <span className="rounded-md bg-primary/10 p-2 text-primary" aria-hidden="true">
-          {icon}
-        </span>
-      </CardContent>
-    </Card>
+    <div className="flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5">
+      <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground" title={url}>
+        {url}
+      </code>
+      <button
+        type="button"
+        onClick={() => void handleCopy()}
+        aria-label={copied ? "Copied endpoint" : "Copy endpoint"}
+        title={copied ? "Copied" : "Copy"}
+        className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {copied ? (
+          <Check className="size-3.5 text-success" aria-hidden="true" />
+        ) : (
+          <Copy className="size-3.5" aria-hidden="true" />
+        )}
+      </button>
+    </div>
   );
 }
 
 export default function DashboardPage() {
   const { user } = useSession();
-  // 默认窗口 = **today**（2026-09-23 用户裁定 D25）。与 /usage 的默认一致 —— 两页同为
-  // 「先看今天」，且 today 是**小时**桶（RANGE_OPTIONS: granularity "hour"），值卡 hint 因此
-  // 走 `active hours` 而非 `active days`；`rangeGranularity` 是唯一判据，勿按窗口名写死。
-  // 代价如实记：默认窗口在无流量时是**空态**（「No activity yet」），这是真实状态而非故障。
+  const configQuery = useApiConfig();
   const [range, setRange] = useState<UsageRange>("today");
-  // 时区快照与查询参数同源（模块加载时计算一次；窗口边界与桶构建共用）
+  const [activeMetric, setActiveMetric] = useState<MetricKey>("cost");
   const tzOffsetMin = useMemo(() => getTzOffsetMin(), []);
-  // 桶窗口时刻快照：与发起查询同时刻，且 range 切换时刷新（否则跨本地午夜后
-  // useMemo 重算会取新 Date.now() → 桶窗口偏移一天，与后端窗口错位）
   const [nowMs, setNowMs] = useState(() => Date.now());
-  // limit 取 schema 下限：本页只用聚合，明细（details）自 Recent requests 卡删除后已无消费方
+
   const usageQuery = useUsage({ range, tzOffsetMin, limit: 1 });
   const lifetimeQuery = useLifetimeCost();
   const keysQuery = useKeys();
 
   const aggregates = useMemo(() => usageQuery.data?.aggregates ?? [], [usageQuery.data]);
 
-  // 三组指标共用同一条桶窗口（buildRangeSeries 按 metric 取列）——桶边界逐桶对齐
-  const metricCards = useMemo(
+  const metricsData = useMemo(
     () =>
       METRICS.map((spec) => {
         const series = buildRangeSeries(aggregates, range, tzOffsetMin, nowMs, spec.metric);
-        return {
-          spec,
-          series,
-          // 值卡 = 柱图逐桶求和：两者**构造上同源**，不会出现「卡上一个数、柱子加起来另一个数」
-          total: series.reduce((sum, datum) => sum + datum.value, 0),
-        };
+        const total = series.reduce((sum, d) => sum + d.value, 0);
+        const peak = series.reduce((max, d) => (d.value > max ? d.value : max), 0);
+        const activeBuckets = series.filter((d) => d.value > 0).length;
+        const avg = activeBuckets > 0 ? total / activeBuckets : 0;
+        return { spec, series, total, peak, activeBuckets, avg };
       }),
     [aggregates, range, tzOffsetMin, nowMs],
   );
 
-  // find 必中（range 来自 RANGE_OPTIONS 枚举）；noUncheckedIndexedAccess 下数组索引可能 undefined，用 as 收敛
+  const selected =
+    metricsData.find((m) => m.spec.metric === activeMetric) ??
+    (metricsData[0] as (typeof metricsData)[number]);
   const rangeMeta =
-    RANGE_OPTIONS.find((o) => o.value === range) ?? (RANGE_OPTIONS[3] as RangeOption);
+    RANGE_OPTIONS.find((o) => o.value === range) ?? (RANGE_OPTIONS[0] as RangeOption);
 
   const balance = user?.balance;
-  // 用 total 而非 items.length：useKeys 默认 limit=50，Key 多时长度会截断
   const keysCount = keysQuery.data?.total;
   const lifetimeCost = lifetimeQuery.data?.totalCost;
+  const apiBaseUrl = configQuery.data?.apiBaseUrl;
+  const endpointUrl = apiBaseUrl ? `${apiBaseUrl.replace(/\/+$/, "")}/v1` : null;
 
-  // 活跃桶的措辞随窗口粒度变：today/yesterday 是小时桶，不能写成 "active days"
-  const activeUnit = rangeGranularity(range) === "hour" ? "hours" : "days";
-  const activeHint =
-    aggregates.length > 0 ? `Across ${aggregates.length} active ${activeUnit}` : "No activity yet";
+  const isHourBucket = rangeGranularity(range) === "hour";
+  const unitShort = isHourBucket ? "h" : "d";
+  const activeCount = aggregates.length;
+  const activePillLabel = activeCount > 0 ? `${activeCount}${unitShort}` : "Idle";
+  const activePillTitle =
+    activeCount > 0
+      ? `${activeCount} active ${isHourBucket ? "hours" : "days"}`
+      : "No activity in selected range";
 
   return (
-    <PageContainer>
-      <PageHeader
+    <div className="flex min-h-screen flex-col">
+      <WorkbenchHeader
         title="Dashboard"
-        description="Usage overview for your account"
+        badge={
+          <HeaderPill title={activePillTitle}>
+            <span
+              className={cn(
+                "size-1.5 rounded-full",
+                activeCount > 0 ? "bg-success" : "bg-muted-foreground/50",
+              )}
+              aria-hidden="true"
+            />
+            {activePillLabel}
+          </HeaderPill>
+        }
         actions={
-          <Link to="/keys" className={buttonVariants()}>
-            Manage keys
-          </Link>
+          <>
+            <div
+              role="group"
+              aria-label="Time range"
+              className="inline-flex items-center rounded-md border border-border bg-card p-0.5"
+            >
+              {RANGE_OPTIONS.map((option) => {
+                const active = range === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={active}
+                    title={option.label}
+                    onClick={() => {
+                      setRange(option.value);
+                      setNowMs(Date.now());
+                    }}
+                    className={cn(
+                      "inline-flex h-7 items-center justify-center rounded-sm px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      active
+                        ? "bg-primary/20 text-primary"
+                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                    )}
+                  >
+                    {SHORT_RANGE_LABELS[option.value]}
+                  </button>
+                );
+              })}
+            </div>
+            <Link
+              to="/usage"
+              aria-label="Usage"
+              title="Usage"
+              className="inline-flex size-8 items-center justify-center rounded-md border border-border bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <BarChart3 className="size-3.5" aria-hidden="true" />
+            </Link>
+            <Link
+              to="/keys"
+              aria-label="API Keys"
+              title="API Keys"
+              className="inline-flex size-8 items-center justify-center rounded-md bg-primary text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <KeyRound className="size-3.5" aria-hidden="true" />
+            </Link>
+          </>
         }
       />
 
-      {/* ① 账户三卡：Spend 是**累计消费**（全时段），与下方窗口消费不同口径 */}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <StatCard
-          label="Balance"
-          value={balance === null || balance === undefined ? "—" : formatUsd(balance)}
-          hint="Recharge in Billing"
-          icon={<Wallet className="size-4" />}
-        />
-        <StatCard
-          label="API keys"
-          value={keysQuery.isLoading ? "…" : formatNumber(keysCount ?? 0)}
-          hint="Active keys in your account"
-          icon={<KeyRound className="size-4" />}
-        />
-        <StatCard
-          label="Spend"
-          value={
-            lifetimeQuery.isLoading
-              ? "…"
-              : lifetimeCost === undefined
-                ? "—" // 请求失败：不拿 $0.00 冒充「没花过钱」
-                : formatUsd(lifetimeCost)
-          }
-          hint="All-time usage charges"
-          icon={<TrendingUp className="size-4" />}
-        />
-      </div>
-
-      {/* ② Time Filter：全宽窄卡，一行 4 个按钮（移动端 flex-wrap 换行） */}
-      <Card className="mt-4">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-6 py-3">
-          <span className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
-            <Filter className="size-4 text-primary" aria-hidden="true" />
-            Filter:
-          </span>
-          {RANGE_OPTIONS.map((option) => (
-            <Button
-              key={option.value}
-              variant={range === option.value ? "default" : "outline"}
-              size="sm"
-              aria-pressed={range === option.value}
-              onClick={() => {
-                setRange(option.value);
-                // 切换窗口 = 新查询时刻：同步刷新桶窗口快照（跨午夜不错位）
-                setNowMs(Date.now());
-              }}
+      <div className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 md:px-6">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Left 8 cols: Interactive primary telemetry canvas */}
+          <section
+            aria-label="Traffic telemetry"
+            className="flex flex-col overflow-hidden rounded-lg border border-border bg-card lg:col-span-8"
+          >
+            {/* Interactive 3-metric selector header */}
+            <div
+              role="tablist"
+              aria-label="Telemetry metric"
+              className="grid grid-cols-3 divide-x divide-border border-b border-border"
             >
-              {option.label}
-            </Button>
-          ))}
-        </div>
-      </Card>
-
-      {/* ③ 6 卡区：3 组 × 2（值卡在上、柱图在下），2 行 3 列。
-          错误态**整块替换**而不是每卡各报一次 —— 三张图同源同一路失败，重复三遍是噪音。 */}
-      {usageQuery.isError ? (
-        <Card className="mt-4">
-          <CardContent className="pt-6">
-            <ErrorState
-              message={usageQuery.error.message}
-              onRetry={() => void usageQuery.refetch()}
-            />
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {metricCards.map(({ spec, series, total }) => (
-            <div key={spec.metric} className="flex flex-col gap-4">
-              <StatCard
-                label={`${spec.label} — ${rangeMeta.label}`}
-                value={usageQuery.isLoading ? "…" : spec.format(total)}
-                hint={activeHint}
-                icon={spec.icon}
-              />
-              <Card className="flex flex-1 flex-col">
-                <CardHeader>
-                  <CardTitle>{spec.chartTitle(rangeMeta)}</CardTitle>
-                  {/* 副标题显示**本窗口合计**（批次 L，2026-09-21 用户裁决）。
-                      原副标题是 "Daily request count over the last 30 days" 这类**复述标题**的话
-                      （标题已是 "Requests per day"），按用户「删除冗余的文字描述」改掉。
-                      格式各按本指标现用 format，与上方值卡**同一个数、同一串字符**。 */}
-                  <CardDescription>
-                    {usageQuery.isLoading ? "…" : `${spec.format(total)} total`}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  {/* dense：本卡内容盒仅 ~270~310px 而桶有 24~30 个，常规柱宽/间距会撑出横向滚动 */}
-                  <BarChart
-                    data={series}
-                    height={CHART_HEIGHT}
-                    formatValue={spec.format}
-                    dense
-                  />
-                </CardContent>
-              </Card>
+              {metricsData.map(({ spec, total }) => {
+                const isSelected = spec.metric === activeMetric;
+                return (
+                  <button
+                    key={spec.metric}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    onClick={() => setActiveMetric(spec.metric)}
+                    className={cn(
+                      "flex flex-col items-start px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      isSelected
+                        ? "bg-primary/10"
+                        : "hover:bg-muted/40",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "flex items-center gap-1.5 text-xs font-medium",
+                        isSelected ? "text-primary" : "text-muted-foreground",
+                      )}
+                    >
+                      {spec.icon}
+                      {spec.label}
+                    </span>
+                    <span className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums text-foreground">
+                      {usageQuery.isLoading ? "…" : spec.format(total)}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-          ))}
-        </div>
-      )}
 
-      <p className="mt-6 text-xs text-muted-foreground">
-        Quick ranges are bucketed in your local timezone; all-time spend is shown without a time
-        filter.
-      </p>
-    </PageContainer>
+            {/* Chart stage */}
+            <div className="flex flex-1 flex-col justify-between p-4">
+              {usageQuery.isError ? (
+                <ErrorState
+                  message={usageQuery.error.message}
+                  onRetry={() => void usageQuery.refetch()}
+                />
+              ) : (
+                <BarChart
+                  data={selected.series}
+                  height={232}
+                  formatValue={selected.spec.format}
+                  dense={selected.series.length > 24}
+                />
+              )}
+            </div>
+
+            {/* Telemetry summary footer */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-4 tabular-nums">
+                <span>
+                  Window <strong className="font-medium text-foreground">{rangeMeta.label}</strong>
+                </span>
+                <span>
+                  Peak{" "}
+                  <strong className="font-medium text-foreground">
+                    {usageQuery.isLoading ? "…" : selected.spec.format(selected.peak)}
+                  </strong>
+                </span>
+                <span>
+                  Avg/{unitShort}{" "}
+                  <strong className="font-medium text-foreground">
+                    {usageQuery.isLoading ? "…" : selected.spec.format(selected.avg)}
+                  </strong>
+                </span>
+              </div>
+              <Link
+                to="/usage"
+                className="inline-flex items-center gap-1 font-medium text-primary hover:underline underline-offset-4"
+              >
+                Breakdown
+                <ArrowUpRight className="size-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+          </section>
+
+          {/* Right 4 cols: Account ledger + Gateway endpoint + Quick links */}
+          <div className="flex flex-col gap-4 lg:col-span-4">
+            {/* Account ledger */}
+            <section
+              aria-label="Account summary"
+              className="overflow-hidden rounded-lg border border-border bg-card divide-y divide-border"
+            >
+              <Link
+                to="/billing"
+                className="group flex items-start justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-muted/40"
+              >
+                <div>
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Wallet className="size-3.5 text-primary" aria-hidden="true" />
+                    <span>Balance</span>
+                  </div>
+                  <p className="mt-1 text-2xl font-semibold tracking-tight tabular-nums">
+                    {balance === null || balance === undefined ? "—" : formatUsd(balance)}
+                  </p>
+                </div>
+                <ArrowUpRight
+                  className="size-4 shrink-0 text-muted-foreground/50 transition-colors group-hover:text-foreground"
+                  aria-hidden="true"
+                />
+              </Link>
+
+              <Link
+                to="/keys"
+                className="group flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-muted/40"
+              >
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <KeyRound className="size-3.5 text-primary" aria-hidden="true" />
+                  <span>API keys</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm font-semibold tabular-nums text-foreground">
+                    {keysQuery.isLoading ? "…" : formatNumber(keysCount ?? 0)}
+                  </span>
+                  <ArrowUpRight
+                    className="size-3.5 text-muted-foreground/50 transition-colors group-hover:text-foreground"
+                    aria-hidden="true"
+                  />
+                </div>
+              </Link>
+
+              <Link
+                to="/usage"
+                className="group flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-muted/40"
+              >
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <TrendingUp className="size-3.5 text-primary" aria-hidden="true" />
+                  <span>All-time spend</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm font-semibold tabular-nums text-foreground">
+                    {lifetimeQuery.isLoading
+                      ? "…"
+                      : lifetimeCost === undefined
+                        ? "—"
+                        : formatUsd(lifetimeCost)}
+                  </span>
+                  <ArrowUpRight
+                    className="size-3.5 text-muted-foreground/50 transition-colors group-hover:text-foreground"
+                    aria-hidden="true"
+                  />
+                </div>
+              </Link>
+            </section>
+
+            {/* Gateway endpoint & shortcuts */}
+            <section
+              aria-label="Gateway quick connect"
+              className="flex flex-1 flex-col justify-between gap-3 rounded-lg border border-border bg-card p-4"
+            >
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-muted-foreground">Base URL</span>
+                  <span className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                    OpenAI / Anthropic
+                  </span>
+                </div>
+                {endpointUrl ? (
+                  <EndpointCopyRow url={endpointUrl} />
+                ) : (
+                  <div className="rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-muted-foreground">
+                    …
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5 pt-1">
+                <Link
+                  to="/models"
+                  className="flex flex-col items-center justify-center gap-1 rounded-md border border-border bg-background px-2 py-2.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <Tag className="size-3.5 text-primary" aria-hidden="true" />
+                  <span>Models</span>
+                </Link>
+                <Link
+                  to="/tokimeki"
+                  className="flex flex-col items-center justify-center gap-1 rounded-md border border-border bg-background px-2 py-2.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <Terminal className="size-3.5 text-primary" aria-hidden="true" />
+                  <span>Tokimeki</span>
+                </Link>
+                <Link
+                  to="/docs"
+                  className="flex flex-col items-center justify-center gap-1 rounded-md border border-border bg-background px-2 py-2.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <BookOpen className="size-3.5 text-primary" aria-hidden="true" />
+                  <span>Docs</span>
+                </Link>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }

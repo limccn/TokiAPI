@@ -93,7 +93,7 @@ export function CopyButton({ value, iconOnly = false }: { value: string; iconOnl
 export function CopyRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex min-w-0 items-center gap-2.5 rounded-md border border-border/80 bg-background/60 px-3 py-1.5">
-      <span className="w-16 shrink-0 text-[11px] text-muted-foreground">{label}</span>
+      <span className="w-16 shrink-0 text-xs text-muted-foreground">{label}</span>
       <code className="min-w-0 flex-1 break-all font-mono text-xs [overflow-wrap:anywhere]">
         {value}
       </code>
