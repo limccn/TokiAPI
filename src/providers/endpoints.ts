@@ -28,7 +28,13 @@ import { anthropicMessagesUrl } from "./anthropic";
 /** 协议面（闭集）：出现某面 = 该上游支持该面。与 src/routes/providers/types.ts 的
  * providerProtocolsSchema 键集同源（那边 `satisfies Record<ProviderFace, …>` 编译期锁死
  * —— 新增面必须两处同步，否则 typecheck 红）。 */
-export type ProviderFace = "chat" | "completions" | "embeddings" | "messages" | "responses";
+export type ProviderFace =
+  | "chat"
+  | "completions"
+  | "embeddings"
+  | "messages"
+  | "responses"
+  | "systemone";
 
 export const PROVIDER_FACES = [
   "chat",
@@ -36,15 +42,16 @@ export const PROVIDER_FACES = [
   "embeddings",
   "messages",
   "responses",
+  "systemone",
 ] as const satisfies readonly ProviderFace[];
 
-/** 面端点原生协议方言（design §2.3）：messages 面是 Anthropic Messages 协议，其余面均为 OpenAI 系。 */
-export type EndpointDialect = "openai" | "anthropic";
+/** 面端点原生协议方言（design §2.3）：messages 面是 Anthropic Messages 协议，gemini 类型走 Google Gemini 协议，其余面均为 OpenAI 系。 */
+export type EndpointDialect = "openai" | "anthropic" | "gemini";
 
 /** 面改写策略（design §2.2）：verbatim = 逐字节直通；convert = 网关转换。 */
 export type EndpointPolicy = "verbatim" | "convert";
 
-export type EndpointAuthStyle = "bearer" | "x-api-key";
+export type EndpointAuthStyle = "bearer" | "x-api-key" | "x-goog-api-key";
 
 /** 解析产物（design §2.3 形态，一字不差）：policy 与 streamPassthrough 是**两个独立属性** ——
  * 刻意不合并成一个开关，因为遗留 anthropic 的 messages 面是「convert + 流式直通」
@@ -85,6 +92,7 @@ export const FACE_DEFAULT_POLICY: Record<ProviderFace, EndpointPolicy> = {
   embeddings: "convert",
   messages: "verbatim",
   responses: "convert",
+  systemone: "verbatim",
 };
 
 /** 面 → 原生协议方言（声明面用；遗留记录的 dialect 取自 type，不走本表）。 */
@@ -94,6 +102,7 @@ const FACE_DIALECT: Record<ProviderFace, EndpointDialect> = {
   embeddings: "openai",
   messages: "anthropic",
   responses: "openai",
+  systemone: "openai",
 };
 
 /** 方言 → 默认鉴权风格（design §2.3：适配器默认；httpOptions.headers 的显式覆盖
@@ -101,6 +110,7 @@ const FACE_DIALECT: Record<ProviderFace, EndpointDialect> = {
 const DIALECT_AUTH_STYLE: Record<EndpointDialect, EndpointAuthStyle> = {
   openai: "bearer",
   anthropic: "x-api-key",
+  gemini: "x-goog-api-key",
 };
 
 /** openai 方言各面的端点 URL 规则：chat/completions/embeddings 复用 openaiEndpointUrl
@@ -115,6 +125,8 @@ function openaiFaceUrl(face: ProviderFace, base: string): string {
       return openaiEndpointUrl(base, "embeddings");
     case "responses":
       return `${base.replace(/\/+$/, "")}/responses`;
+    case "systemone":
+      return `${base.replace(/\/+$/, "")}/systemone`;
     default:
       // dialect=openai 与 face=messages 不可能同时出现（FACE_DIALECT 表保证）；防御性 fail-fast
       throw new EndpointResolutionError(`face '${face}' has no openai-dialect URL rule`);
@@ -216,7 +228,34 @@ export function parseResolvedEndpoints(row: ProviderEndpointRow): ResolvedEndpoi
         },
       ];
     }
+    if (row.type === "gemini") {
+      const base = row.baseUrl.replace(/\/+$/, "");
+      return [
+        {
+          face: "chat",
+          dialect: "gemini",
+          endpointUrl: base,
+          authStyle: "x-goog-api-key",
+          policy: "convert",
+          streamPassthrough: false,
+        },
+        {
+          face: "embeddings",
+          dialect: "gemini",
+          endpointUrl: base,
+          authStyle: "x-goog-api-key",
+          policy: "convert",
+          streamPassthrough: false,
+        },
+      ];
+    }
     throw new EndpointResolutionError(`unknown provider type '${row.type}'`);
+  }
+
+  if (row.type === "gemini") {
+    throw new EndpointResolutionError(
+      "provider type 'gemini' does not support declared protocols (use protocols=NULL)",
+    );
   }
 
   const declared = parseDeclaredProtocols(row.protocols);
@@ -298,6 +337,9 @@ export function selectEndpoint(
     );
     if (native !== undefined) {
       return native;
+    }
+    if (inboundFace === "systemone") {
+      return null;
     }
     if (inboundFace === "responses") {
       const viaChat = resolved.find((e) => e.face === "chat" && e.dialect === "openai");

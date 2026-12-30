@@ -6,6 +6,12 @@ import type { SseFrameTransform } from "./sse-pipe";
 /** 网关内部统一请求形态 = OpenAI 兼容格式。 */
 export type EndpointKind = "chat" | "completions" | "embeddings";
 
+export interface IncomingRequestMeta {
+  ip?: string;
+  country?: string;
+  acceptLanguage?: string;
+}
+
 export interface InternalRequest {
   kind: EndpointKind;
   /** OpenAI 形态请求体（已过 Zod 校验的 JSON object） */
@@ -13,6 +19,8 @@ export interface InternalRequest {
   /** 内部模型名（路由映射的 key） */
   model: string;
   stream: boolean;
+  /** 入站客户端网络/地区元信息（供 httpOptions.geoPolicy.mode === "passthrough" 使用）。 */
+  incomingMeta?: IncomingRequestMeta;
   /**
    * Anthropic 入站原始透传字段（R1，仅 anthropic 协议入口填充）：
    * Claude Code 逐请求携带的 thinking / output_config 顶层参数，经此专用通道
@@ -42,6 +50,20 @@ export interface InternalRequest {
  * 强制覆盖/新增 Header 与 body 字段（厂商适配与附加认证）。
  * headers 值可能含上游认证信息 → DB 中与 apiKey 同规范 AES-GCM 加密存储。
  */
+/** 出站 GeoIP / 身份头控制策略（Wave 2，随 httpOptions 一起加密落库，零 DB 迁移）。 */
+export interface OutboundGeoPolicy {
+  /** strip（默认：剥离/不透传客户端 GeoIP/IP 头）| passthrough（透传）| spoof（伪装） */
+  mode: "strip" | "passthrough" | "spoof";
+  /** spoof 模式：伪装国家代码（如 "US"、"JP"、"SG"） */
+  country?: string;
+  /** spoof 模式：伪装 IP（写入 X-Forwarded-For / X-Real-IP） */
+  ip?: string;
+  /** spoof 模式：伪装 Accept-Language（如 "en-US,en;q=0.9"） */
+  acceptLanguage?: string;
+  /** spoof 模式：是否写入 CF-IPCountry 等头（仅对非 CF 覆写上游有效） */
+  overrideCfHeaders?: boolean;
+}
+
 export interface HttpOptions {
   /** 覆盖上游请求 User-Agent（未配置使用默认）。 */
   userAgent?: string;
@@ -49,6 +71,8 @@ export interface HttpOptions {
   headers?: Record<string, string>;
   /** 新增/强制覆盖上游请求 body 字段（任意 JSON 值，如 temperature）。 */
   body?: Record<string, unknown>;
+  /** 出站 GeoIP / 客户端身份头开关与伪装策略（未配置等价 strip）。 */
+  geoPolicy?: OutboundGeoPolicy;
 }
 
 export interface ProviderConfig {
@@ -130,4 +154,4 @@ export interface ProviderAdapter {
   createStreamToOpenAI?(): SseFrameTransform;
 }
 
-export type ProviderType = "openai" | "anthropic";
+export type ProviderType = "openai" | "anthropic" | "gemini";

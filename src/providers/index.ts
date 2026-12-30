@@ -2,10 +2,12 @@
 import type { ProviderAdapter, ProviderType } from "./types";
 import { openaiAdapter } from "./openai";
 import { anthropicAdapter } from "./anthropic";
+import { geminiAdapter } from "./gemini";
 
 const ADAPTERS: Record<ProviderType, ProviderAdapter> = {
   openai: openaiAdapter,
   anthropic: anthropicAdapter,
+  gemini: geminiAdapter,
 };
 
 /** 取适配器（未注册类型返回 null，由调用方报 400/500）。 */

@@ -18,7 +18,7 @@
 // ——版本锁是 §5.3 的取舍，verbatim 请求侧同样固定，不透传客户端 pin）。
 // 另有一条面级守卫（非注入项）：responses 面 verbatim 执行无状态红线（previous_response_id /
 // conversation → 400，批次 9 前置），见函数内注释。
-import type { ProviderConfig, UpstreamRequest } from "./types";
+import type { IncomingRequestMeta, ProviderConfig, UpstreamRequest } from "./types";
 import type { ResolvedEndpoint } from "./endpoints";
 import { assertStatelessResponsesBody } from "./responses";
 import { resolveModelId } from "../lib/model-id";
@@ -44,6 +44,7 @@ export function verbatimRequest(
   resolved: ResolvedEndpoint,
   cfg: ProviderConfig,
   anthropicBeta?: string,
+  incomingMeta?: IncomingRequestMeta,
 ): UpstreamRequest {
   // 无状态红线（批次 9 前置 / 批次 3 边界 C）：responses 面的 verbatim 路径**显式**执行
   // previous_response_id / conversation 拒绝（与 buildInternalFromResponses 同一函数、同一文案
@@ -118,7 +119,7 @@ export function verbatimRequest(
     init: {
       method: "POST",
       // 注入 5：httpOptions 覆盖（headers 同名覆盖默认头含认证头；body 字段覆盖）
-      headers: buildUpstreamHeaders(defaults, cfg),
+      headers: buildUpstreamHeaders(defaults, cfg, incomingMeta),
       body: JSON.stringify(body),
     },
   };

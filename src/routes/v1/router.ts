@@ -19,6 +19,7 @@ import { createErrorAdaptMiddleware } from "../../lib/error-adapt";
 import { proxyRoute, proxyRouteWithOptions } from "./proxy";
 import { unifiedMessagesProxyOptions } from "./unified-messages";
 import { responsesProxyOptions } from "./responses";
+import { systemOneProxyOptions } from "./systemone";
 import { modelsRoute } from "./models";
 import { registerCountTokensRoute } from "./count-tokens";
 
@@ -45,5 +46,6 @@ proxyRoute(app, "embeddings"); // POST /embeddings
 registerCountTokensRoute(app, "/messages/count_tokens"); // POST /messages/count_tokens（Anthropic count_tokens 透传）
 proxyRouteWithOptions(app, "/messages", unifiedMessagesProxyOptions); // POST /messages（双协议自动感知）
 proxyRouteWithOptions(app, "/responses", responsesProxyOptions); // POST /responses（OpenAI Responses API）
+proxyRouteWithOptions(app, "/systemone", systemOneProxyOptions); // POST /systemone（TypeSafe AI Jev 决策模型）
 
 export default app;

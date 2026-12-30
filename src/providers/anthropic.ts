@@ -199,6 +199,7 @@ function buildRequest(
             : {}),
         },
         cfg,
+        req.incomingMeta,
       ),
       body: JSON.stringify(applyHttpBody(anthropicBody, cfg)),
     },
