@@ -15,6 +15,7 @@ export function toKeyResponse(key: ApiKey): KeyResponse {
     qpsLimit: key.qpsLimit,
     cacheEnabled: key.cacheEnabled,
     cacheTtl: key.cacheTtl,
+    redactSecrets: Boolean(key.redactSecrets),
     createdAt: key.createdAt.toISOString(),
   };
 }

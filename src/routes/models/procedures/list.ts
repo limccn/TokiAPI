@@ -6,7 +6,7 @@
 //      devtools 的 Response 里也没有）。
 //   ② 价格投影：免费模型的 5 个价对 member 置 0（toMemberModelResponse）。
 // 两条都必须在服务端：放在前端只是"不显示"，改一下 devtools 就能读到真实价与隐藏行。
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import type { Hono } from "hono";
 import type { AppEnv } from "../../../types";
 import { models } from "../../../db/schema";
@@ -22,7 +22,11 @@ export function listModelsRoute(app: Hono<AppEnv>): void {
     const rows = await db
       .select()
       .from(models)
-      .where(isAdmin ? undefined : eq(models.hiddenFromMembers, false))
+      .where(
+        isAdmin
+          ? undefined
+          : and(eq(models.hiddenFromMembers, false), eq(models.retired, false)),
+      )
       .orderBy(asc(models.model));
 
     logger.info("model_prices_listed", { total: rows.length, isAdmin });

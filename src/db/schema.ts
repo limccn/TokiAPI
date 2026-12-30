@@ -420,6 +420,9 @@ export const models = sqliteTable(
     hiddenFromMembers: integer("hidden_from_members", { mode: "boolean" })
       .notNull()
       .default(false),
+    // 已下线（retired）：以 OpenRouter 目录为基准，OR 下线即自动置 true；
+    // member 接口服务端自动隐藏，admin 默认视图隐藏并可在状态筛选中查看/恢复。
+    retired: integer("retired", { mode: "boolean" }).notNull().default(false),
     ...timestamps,
   },
   (table) => [index("models_model_idx").on(table.model)],

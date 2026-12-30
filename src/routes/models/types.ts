@@ -35,6 +35,7 @@ export const updateModelInputSchema = z
     // 批次 P 的两个行控制（D17/D19）：省略 = 不改动；只传 `{freeMode:true}` 必须能过 —— 见下面的 refine
     freeMode: z.boolean().optional(),
     hiddenFromMembers: z.boolean().optional(),
+    retired: z.boolean().optional(),
   })
   .refine(
     (v) =>
@@ -47,7 +48,8 @@ export const updateModelInputSchema = z
       // ⚠ 新增字段必须**同步**加进本 refine：漏了的话 `PATCH {freeMode:true}` 直接 400
       // （"At least one field is required"），而单看代码完全看不出问题。
       v.freeMode !== undefined ||
-      v.hiddenFromMembers !== undefined,
+      v.hiddenFromMembers !== undefined ||
+      v.retired !== undefined,
     { message: "At least one field is required" },
   );
 
@@ -74,6 +76,8 @@ export const modelResponseSchema = z.object({
   // 批次 P（D18）：对 member 隐藏 —— member 的响应用**过滤掉整行**表达，故该字段对其恒为 false
   // （admin 视角才可能读到 true）。
   hiddenFromMembers: z.boolean(),
+  // 已下线标记：以 OpenRouter 目录为基准，下线自动置 true（对 member 服务端过滤）
+  retired: z.boolean(),
   createdAt: z.string(), // ISO
   updatedAt: z.string(), // ISO
 });
@@ -112,6 +116,8 @@ export const syncOpenrouterOutputSchema = z.object({
   synced: z.number().int().min(0),
   /** 白名单新插的行数（幂等：行已存在时 0）。 */
   inserted: z.number().int().min(0),
+  /** 本次因 OpenRouter 下线自动标记为 retired 的行数。 */
+  retired: z.number().int().min(0),
   /** 未匹配/跳过明细（no-slug / missing-from-or / no-text-pricing / allowlist-missing-from-or）。 */
   skipped: z.array(syncSkippedSchema),
   /** 价格基准源（审计回溯用；当前恒 "openrouter"）。 */

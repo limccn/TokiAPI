@@ -20,6 +20,7 @@ export function toModelResponse(model: Model): ModelResponse {
     maxOutputTokens: model.maxOutputTokens ?? null,
     freeMode: model.freeMode,
     hiddenFromMembers: model.hiddenFromMembers,
+    retired: Boolean(model.retired),
     createdAt: model.createdAt.toISOString(),
     updatedAt: model.updatedAt.toISOString(),
   };
@@ -50,6 +51,7 @@ export function toMemberModelResponse(model: Model): ModelResponse {
     freeMode: model.freeMode,
     // member 恒 false：为真的行已被 SQL 过滤掉，进不到这里（admin 视角才可能读到 true）
     hiddenFromMembers: model.hiddenFromMembers,
+    retired: Boolean(model.retired),
     createdAt: model.createdAt.toISOString(),
     updatedAt: model.updatedAt.toISOString(),
   };

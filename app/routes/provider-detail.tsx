@@ -364,7 +364,12 @@ function AdvancedTab({ provider }: { provider: ProviderResponse }) {
               Advanced options saved.
             </p>
           ) : null}
-          <ProviderAdvancedFields value={form} onChange={patch} errors={errors} />
+          <ProviderAdvancedFields
+            value={form}
+            onChange={patch}
+            errors={errors}
+            apiKeysPoolCount={provider.apiKeysPoolCount}
+          />
           <div className="flex justify-end pt-2">
             <Button type="submit" disabled={updateProvider.isPending}>
               {updateProvider.isPending ? "Saving…" : "Save advanced"}

@@ -9,6 +9,7 @@ export const createKeyInputSchema = z.object({
   qpsLimit: z.number().int().min(1).max(100000).default(60),
   cacheEnabled: z.boolean().default(false),
   cacheTtl: z.number().int().min(1).max(86400).default(3600),
+  redactSecrets: z.boolean().default(false),
 });
 
 export const updateKeyInputSchema = z
@@ -17,6 +18,7 @@ export const updateKeyInputSchema = z
     qpsLimit: z.number().int().min(1).max(100000).optional(),
     cacheEnabled: z.boolean().optional(),
     cacheTtl: z.number().int().min(1).max(86400).optional(),
+    redactSecrets: z.boolean().optional(),
   })
   .refine((v) => Object.keys(v).length > 0, {
     message: "At least one field is required",
@@ -45,6 +47,7 @@ export const keyResponseSchema = z.object({
   qpsLimit: z.number().int(),
   cacheEnabled: z.boolean(),
   cacheTtl: z.number().int(),
+  redactSecrets: z.boolean(),
   createdAt: z.string(),
 });
 

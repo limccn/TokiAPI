@@ -6,7 +6,7 @@ import { zValidator } from "@hono/zod-validator";
 import { HTTPException } from "hono/http-exception";
 import type { Hono } from "hono";
 import type { AppEnv } from "../../../types";
-import { providers } from "../../../db/schema";
+import { providers, type Provider } from "../../../db/schema";
 import { createDb } from "../../../db";
 import { decryptSecret } from "../../../lib/security";
 import { describeFetchFailure, fetchUpstream } from "../../../lib/upstream";
@@ -16,6 +16,11 @@ import { providerIdParamSchema, type ProviderCreditsOutput } from "../types";
 
 const CREDITS_TIMEOUT_MS = 10_000;
 const BAI_CREDITS_PER_USD = 1_000_000;
+const CREDITS_CACHE_TTL_SEC = 86_400;
+
+export function creditsCacheKey(providerId: number): string {
+  return `provider:credits:${providerId}`;
+}
 
 function asObject(v: unknown): Record<string, unknown> | null {
   return v !== null && typeof v === "object" && !Array.isArray(v)
@@ -176,6 +181,112 @@ function resolveCreditsTarget(baseUrl: string): CreditsTarget | null {
   return null;
 }
 
+export function supportsCreditsBalance(baseUrl: string): boolean {
+  return resolveCreditsTarget(baseUrl) !== null;
+}
+
+export async function queryProviderCredits(
+  env: AppEnv["Bindings"],
+  row: Pick<Provider, "id" | "type" | "baseUrl" | "apiKeyEnc" | "httpOptionsEnc">,
+): Promise<ProviderCreditsOutput> {
+  const target = resolveCreditsTarget(row.baseUrl);
+  if (target === null) {
+    return {
+      success: true,
+      supported: false,
+      reason: "This upstream does not expose a public API-key credit balance endpoint.",
+    };
+  }
+
+  let out: ProviderCreditsOutput;
+  if (!row.apiKeyEnc) {
+    out = {
+      success: true,
+      supported: true,
+      vendor: target.vendor,
+      ok: false,
+      error: "API key not configured",
+    };
+  } else {
+    const apiKey = await decryptSecret(row.apiKeyEnc, env.GATEWAY_SECRET_KEY);
+    let httpOptions: HttpOptions | undefined;
+    if (row.httpOptionsEnc) {
+      try {
+        httpOptions = JSON.parse(
+          await decryptSecret(row.httpOptionsEnc, env.GATEWAY_SECRET_KEY),
+        ) as HttpOptions;
+      } catch {
+        httpOptions = undefined;
+      }
+    }
+
+    const cfg: ProviderConfig = {
+      type: (row.type === "custom" ? "openai" : row.type) as ProviderType,
+      baseUrl: row.baseUrl,
+      apiKey,
+      models: {},
+      ...(httpOptions !== undefined ? { httpOptions } : {}),
+    };
+
+    try {
+      const headers = buildUpstreamHeaders({ Authorization: `Bearer ${apiKey}` }, cfg);
+      let resp = await fetchUpstream(
+        target.url,
+        { method: "GET", headers },
+        CREDITS_TIMEOUT_MS,
+      );
+      if (resp.status === 404 && target.fallbackUrl) {
+        resp = await fetchUpstream(
+          target.fallbackUrl,
+          { method: "GET", headers },
+          CREDITS_TIMEOUT_MS,
+        );
+      }
+      if (!resp.ok) {
+        out = {
+          success: true,
+          supported: true,
+          vendor: target.vendor,
+          ok: false,
+          error: `HTTP ${resp.status} ${resp.statusText}`.trim(),
+        };
+      } else {
+        const json: unknown = await resp.json();
+        const parsed = target.parse(json);
+        out = {
+          success: true,
+          supported: true,
+          vendor: target.vendor,
+          ok: true,
+          currency: parsed.currency,
+          balance: parsed.balance,
+          ...(parsed.totalCredits !== undefined ? { totalCredits: parsed.totalCredits } : {}),
+          ...(parsed.totalUsage !== undefined ? { totalUsage: parsed.totalUsage } : {}),
+          ...(parsed.details !== undefined ? { details: parsed.details } : {}),
+        };
+      }
+    } catch (error) {
+      out = {
+        success: true,
+        supported: true,
+        vendor: target.vendor,
+        ok: false,
+        error: describeFetchFailure(error, CREDITS_TIMEOUT_MS),
+      };
+    }
+  }
+
+  // 缓存最近一次手动查询结果（24h），供 /providers 列表刷新后回显
+  try {
+    await env.CACHE_KV.put(creditsCacheKey(row.id), JSON.stringify(out), {
+      expirationTtl: CREDITS_CACHE_TTL_SEC,
+    });
+  } catch {
+    // 缓存写入失败不影响接口返回
+  }
+  return out;
+}
+
 export function creditsProviderRoute(app: Hono<AppEnv>): void {
   app.post(
     "/:id/credits",
@@ -189,85 +300,8 @@ export function creditsProviderRoute(app: Hono<AppEnv>): void {
       if (!row) {
         throw new HTTPException(404, { message: "Provider not found" });
       }
-
-      const target = resolveCreditsTarget(row.baseUrl);
-      if (target === null) {
-        const out: ProviderCreditsOutput = {
-          success: true,
-          supported: false,
-          reason: "This upstream does not expose a public API-key credit balance endpoint.",
-        };
-        return c.json(out);
-      }
-
-      const apiKey = await decryptSecret(row.apiKeyEnc, c.env.GATEWAY_SECRET_KEY);
-      let httpOptions: HttpOptions | undefined;
-      if (row.httpOptionsEnc) {
-        try {
-          httpOptions = JSON.parse(
-            await decryptSecret(row.httpOptionsEnc, c.env.GATEWAY_SECRET_KEY),
-          ) as HttpOptions;
-        } catch {
-          httpOptions = undefined;
-        }
-      }
-
-      const cfg: ProviderConfig = {
-        type: (row.type === "custom" ? "openai" : row.type) as ProviderType,
-        baseUrl: row.baseUrl,
-        apiKey,
-        models: {},
-        ...(httpOptions !== undefined ? { httpOptions } : {}),
-      };
-
-      try {
-        const headers = buildUpstreamHeaders({ Authorization: `Bearer ${apiKey}` }, cfg);
-        let resp = await fetchUpstream(
-          target.url,
-          { method: "GET", headers },
-          CREDITS_TIMEOUT_MS,
-        );
-        if (resp.status === 404 && target.fallbackUrl) {
-          resp = await fetchUpstream(
-            target.fallbackUrl,
-            { method: "GET", headers },
-            CREDITS_TIMEOUT_MS,
-          );
-        }
-        if (!resp.ok) {
-          const out: ProviderCreditsOutput = {
-            success: true,
-            supported: true,
-            vendor: target.vendor,
-            ok: false,
-            error: `HTTP ${resp.status} ${resp.statusText}`.trim(),
-          };
-          return c.json(out);
-        }
-        const json: unknown = await resp.json();
-        const parsed = target.parse(json);
-        const out: ProviderCreditsOutput = {
-          success: true,
-          supported: true,
-          vendor: target.vendor,
-          ok: true,
-          currency: parsed.currency,
-          balance: parsed.balance,
-          ...(parsed.totalCredits !== undefined ? { totalCredits: parsed.totalCredits } : {}),
-          ...(parsed.totalUsage !== undefined ? { totalUsage: parsed.totalUsage } : {}),
-          ...(parsed.details !== undefined ? { details: parsed.details } : {}),
-        };
-        return c.json(out);
-      } catch (error) {
-        const out: ProviderCreditsOutput = {
-          success: true,
-          supported: true,
-          vendor: target.vendor,
-          ok: false,
-          error: describeFetchFailure(error, CREDITS_TIMEOUT_MS),
-        };
-        return c.json(out);
-      }
+      const out = await queryProviderCredits(c.env, row);
+      return c.json(out);
     },
   );
 }
