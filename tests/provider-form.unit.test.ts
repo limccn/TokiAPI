@@ -36,6 +36,8 @@ const PROVIDER: ProviderResponse = {
   apiKeyMasked: "sk-****abcd",
   models: { "gpt-4o": "gpt-4o-2024-11-20", "gpt-4o-mini": "gpt-4o-mini" },
   weight: 3,
+  priority: 0,
+  routeGroup: "default",
   enabled: true,
   thinkingMode: "budget",
   reasoningRoundtrip: true,
@@ -146,7 +148,9 @@ describe("拆分契约：两个编辑弹窗各提交各的字段（N1）", () =>
     }
     expect(Object.keys(parsed.data).sort()).toEqual([
       "httpOptions",
+      "priority",
       "reasoningRoundtrip",
+      "routeGroup",
       "thinkingMode",
       "upstreamTimeoutMs",
       "weight",
@@ -289,13 +293,10 @@ describe("校验失败落点", () => {
     }
   });
 
-  it("models 行校验：缺 `=` 与「有 `=` 但半边为空」都算错（两条 refine 各走一条）", () => {
-    // 只喂第一种时，schema 里**最后那道** refine（「内部名与上游名都要非空」）**从未被执行**，
-    // 而用例名却在声称它 —— 判错分支的用例必须把每条分支都走到。
+  it("models 行校验：支持同名简写，「有 `=` 但半边为空」算错", () => {
     const cases: Array<[string, string]> = [
-      ["gpt-4o", "整行没有 =（第二道 refine 拦下）"],
-      ["a=", "有 = 但上游名为空（过了第二道，由最后一道拦下）"],
-      ["=b", "有 = 但内部名为空（同上）"],
+      ["a=", "有 = 但上游名为空"],
+      ["=b", "有 = 但内部名为空"],
     ];
     for (const [modelsText, why] of cases) {
       const parsed = parseBasicsUpdate(fullForm({ modelsText }));
@@ -304,7 +305,13 @@ describe("校验失败落点", () => {
         expect(parsed.errors.models, why).toBeTruthy();
       }
     }
-    // 对照：两半都非空时确实通过 —— 否则上面三条可能只是「什么都判错」的恒假锁
+    // 同名简写（Wave 2）：`gpt-4o` ≡ `gpt-4o=gpt-4o`
+    const shorthand = parseBasicsUpdate(fullForm({ modelsText: "gpt-4o" }));
+    expect(shorthand.ok).toBe(true);
+    if (shorthand.ok) {
+      expect(shorthand.data.models).toEqual({ "gpt-4o": "gpt-4o" });
+    }
+    // 对照：两半都非空时确实通过
     const good = parseBasicsUpdate(fullForm({ modelsText: "a=b" }));
     expect(good.ok).toBe(true);
     if (good.ok) {

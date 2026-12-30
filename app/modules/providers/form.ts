@@ -23,10 +23,20 @@ import type { ProviderResponse, ProviderType, ThinkingMode } from "./types";
 
 const nameField = z.string().min(1, "Name is required").max(100, "Max 100 characters");
 // 09-28 批次 5：三值（custom = 「OpenAI/Anthropic 兼容的其余上游」，须带 protocols 声明）
-const typeField = z.enum(["openai", "anthropic", "custom"]);
+const typeField = z.enum(["openai", "anthropic", "gemini", "custom"]);
 const baseUrlField = z.string().url("Enter a valid URL").max(500);
 const apiKeyField = z.string().min(1, "API key is required").max(1000);
 const weightField = z.coerce.number().int("Must be a whole number").min(1, "Min 1").max(1000, "Max 1000");
+const priorityField = z.coerce
+  .number()
+  .int("Must be a whole number")
+  .min(-1000, "Min -1000")
+  .max(1000, "Max 1000");
+const routeGroupField = z
+  .string()
+  .min(1, "Route group is required")
+  .max(60, "Max 60 characters")
+  .regex(/^[A-Za-z0-9._-]+$/, "Only letters, digits, . _ - allowed");
 // R2 思考模式（null ≡ auto）；仅 anthropic 上游有意义
 const thinkingModeField = z.enum(["adaptive", "budget", "off"]).nullable().optional();
 // Workstream B：reasoning 回传（仅 openai 上游有意义）
@@ -43,32 +53,34 @@ const upstreamTimeoutMsField = z.preprocess(
     .optional(),
 );
 
-/** textarea 行格式 → 路由映射对象（内部名=上游名，每行一个）。 */
+/** textarea 行格式 → 路由映射对象（支持 `内部名=上游名` 与同名简写 `模型名`；忽略空行与 `#` 注释）。 */
 export const modelsMapTextSchema = z
   .string()
   .transform((text) =>
     text
       .split("\n")
       .map((line) => line.trim())
-      .filter((line) => line.length > 0),
+      .filter((line) => line.length > 0 && !line.startsWith("#")),
   )
   .refine((lines) => lines.length > 0, {
     message: "At least one model mapping is required",
   })
-  .refine((lines) => lines.every((line) => line.includes("=")), {
-    message: "Each line must be in the form: internalName=upstreamName",
-  })
   .transform((lines) => {
     const record: Record<string, string> = {};
     for (const line of lines) {
-      const [key, ...rest] = line.split("=");
-      if (key === undefined) {
-        continue;
-      }
-      const internal = key.trim();
-      const upstream = rest.join("=").trim();
-      if (internal.length > 0 && upstream.length > 0) {
-        record[internal] = upstream;
+      if (line.includes("=")) {
+        const [key, ...rest] = line.split("=");
+        if (key === undefined) {
+          continue;
+        }
+        const internal = key.trim();
+        const upstream = rest.join("=").trim();
+        if (internal.length > 0 && upstream.length > 0) {
+          record[internal] = upstream;
+        }
+      } else {
+        // 同名简写：`gpt-4o` ≡ `gpt-4o=gpt-4o`
+        record[line] = line;
       }
     }
     return record;
@@ -129,7 +141,8 @@ export function hasHttpOptions(httpOptions: ProviderResponse["httpOptions"]): bo
   return (
     httpOptions.userAgent !== undefined ||
     Object.keys(httpOptions.headers ?? {}).length > 0 ||
-    Object.keys(httpOptions.body ?? {}).length > 0
+    Object.keys(httpOptions.body ?? {}).length > 0 ||
+    httpOptions.geoPolicy !== undefined
   );
 }
 
@@ -147,6 +160,9 @@ export function httpOptionsToText(httpOptions: ProviderResponse["httpOptions"]):
   }
   if (Object.keys(httpOptions.body ?? {}).length > 0) {
     compact.body = httpOptions.body;
+  }
+  if (httpOptions.geoPolicy !== undefined) {
+    compact.geoPolicy = httpOptions.geoPolicy;
   }
   return Object.keys(compact).length === 0 ? "" : JSON.stringify(compact, null, 2);
 }
@@ -212,10 +228,14 @@ export interface ProviderFormState {
   // protocolsText 空文本 = 不声明（custom 类型此时被拒；openai/anthropic 回落遗留等价面表）。
   // preset 是建档模板的标签值，随「从模板填充」选择写入，**只随创建提交**（编辑不改动它）。
   protocolsText: string;
+  /** 编辑态显式清除已存协议面声明（提交 `protocols: null`）。 */
+  clearProtocols?: boolean;
   preset: string;
   // —— advanced 组（原先收在 Collapsible 里的那五个）——
   httpOptionsText: string;
   weight: number;
+  priority: number;
+  routeGroup: string;
   thinkingMode: ThinkingMode;
   reasoningRoundtrip: boolean;
   upstreamTimeoutMs: string;
@@ -233,6 +253,8 @@ export function emptyProviderForm(): ProviderFormState {
     preset: "",
     httpOptionsText: "",
     weight: 1,
+    priority: 0,
+    routeGroup: "default",
     thinkingMode: null,
     reasoningRoundtrip: false,
     upstreamTimeoutMs: "",
@@ -254,6 +276,8 @@ export function providerToForm(provider: ProviderResponse): ProviderFormState {
     preset: provider.preset ?? "",
     httpOptionsText: httpOptionsToText(provider.httpOptions),
     weight: provider.weight,
+    priority: provider.priority ?? 0,
+    routeGroup: provider.routeGroup ?? "default",
     thinkingMode: provider.thinkingMode,
     reasoningRoundtrip: provider.reasoningRoundtrip,
     upstreamTimeoutMs: provider.upstreamTimeoutMs?.toString() ?? "",
@@ -269,6 +293,16 @@ export function providerToForm(provider: ProviderResponse): ProviderFormState {
  * name 不预填（由用户起名）；apiKey/models 永不预填。
  */
 export function presetToFormFill(preset: ProviderPresetArchive): Partial<ProviderFormState> {
+  const targetType = preset.providerType ?? "custom";
+  if (targetType === "gemini") {
+    return {
+      type: "gemini",
+      baseUrl: preset.baseUrl,
+      protocolsText: "",
+      upstreamTimeoutMs: String(preset.suggestedTimeoutMs),
+      preset: preset.id,
+    };
+  }
   const faces: Record<string, { baseUrl?: string; policy: string }> = {};
   for (const [face, declared] of Object.entries(preset.faces)) {
     if (declared === undefined) {
@@ -279,13 +313,56 @@ export function presetToFormFill(preset: ProviderPresetArchive): Partial<Provide
         ? { baseUrl: declared.baseUrl, policy: declared.policy }
         : { policy: declared.policy };
   }
+  const hasFaces = Object.keys(faces).length > 0;
   return {
-    type: "custom",
+    type: targetType,
     baseUrl: preset.baseUrl,
-    protocolsText: JSON.stringify(faces, null, 2),
+    protocolsText: targetType === "custom" && hasFaces ? JSON.stringify(faces, null, 2) : "",
     upstreamTimeoutMs: String(preset.suggestedTimeoutMs),
     preset: preset.id,
   };
+}
+
+/**
+ * 动态模板展开（如 CF AI Gateway）：将用户填写的模板字段展开为标准 baseUrl / type / httpOptions。
+ * 落库后与普通 Provider 完全同构（遵守 AC2 运行时零厂商分支）。
+ */
+export function expandPresetTemplate(
+  preset: ProviderPresetArchive,
+  values: Record<string, string>,
+): Partial<ProviderFormState> {
+  const base = presetToFormFill(preset);
+  if (!preset.urlTemplate) {
+    return base;
+  }
+  const resolvedUrl = preset.urlTemplate.replace(/\{(\w+)\}/g, (_match, key: string) => {
+    const val = values[key]?.trim();
+    return val && val.length > 0 ? encodeURIComponent(val) : key.toUpperCase();
+  });
+  const patch: Partial<ProviderFormState> = { ...base, baseUrl: resolvedUrl };
+  const targetProvider = values["targetProvider"];
+  if (targetProvider === "google-ai-studio") {
+    patch.type = "gemini";
+    patch.protocolsText = "";
+  } else if (targetProvider === "anthropic") {
+    patch.type = "anthropic";
+    patch.protocolsText = "";
+  } else if (targetProvider === "openai") {
+    patch.type = "openai";
+    patch.protocolsText = "";
+  } else if (targetProvider === "compat") {
+    patch.type = "custom";
+    patch.protocolsText = JSON.stringify({ chat: { policy: "verbatim" } }, null, 2);
+  }
+  const cfAigToken = values["cfAigToken"]?.trim();
+  if (cfAigToken) {
+    patch.httpOptionsText = JSON.stringify(
+      { headers: { "cf-aig-authorization": `Bearer ${cfAigToken}` } },
+      null,
+      2,
+    );
+  }
+  return patch;
 }
 
 // ============= 提交 schema（按弹窗切分）=============
@@ -301,6 +378,8 @@ export const providerCreateFormSchema = z.object({
   preset: providerPresetSchema.optional(),
   protocols: providerProtocolsSchema.optional(),
   weight: weightField,
+  priority: priorityField,
+  routeGroup: routeGroupField,
   thinkingMode: thinkingModeField,
   reasoningRoundtrip: reasoningRoundtripField,
   upstreamTimeoutMs: upstreamTimeoutMsField,
@@ -319,13 +398,15 @@ export const providerBasicsUpdateSchema = z.object({
   baseUrl: baseUrlField,
   apiKey: apiKeyField.optional(),
   models: modelsMapTextSchema.optional(),
-  // 09-28 批次 5：协议面声明（custom 编辑切 type 时随载荷；省略 = 不改动）
-  protocols: providerProtocolsSchema.optional(),
+  // 09-28 批次 5 + Wave 2：协议面声明（显式 null = 清除；省略 = 不改动）
+  protocols: providerProtocolsSchema.nullable().optional(),
 });
 
 /** Edit advanced：四个枚举/数值字段恒提交（显式传 null/false = 重置，与后端语义一致）。 */
 export const providerAdvancedUpdateSchema = z.object({
   weight: weightField,
+  priority: priorityField,
+  routeGroup: routeGroupField,
   thinkingMode: thinkingModeField,
   reasoningRoundtrip: reasoningRoundtripField,
   upstreamTimeoutMs: upstreamTimeoutMsField,
@@ -364,13 +445,13 @@ export function issuesToErrors(issues: { path: PropertyKey[]; message: string }[
  */
 function buildProtocolsPayload(
   form: ProviderFormState,
-): { protocols?: z.infer<typeof providerProtocolsSchema> } | { error: string } {
+): { protocols?: z.infer<typeof providerProtocolsSchema> | null } | { error: string } {
+  if (form.type !== "custom") {
+    return form.clearProtocols === true ? { protocols: null } : {};
+  }
   const parsed = parseProtocolsText(form.protocolsText);
   if (!parsed.ok) {
     return { error: parsed.message };
-  }
-  if (form.type !== "custom") {
-    return {};
   }
   if (parsed.value === undefined) {
     return {
@@ -405,6 +486,8 @@ export function parseCreateForm(
     ...(form.preset !== "" ? { preset: form.preset } : {}),
     ...protocols,
     weight: form.weight,
+    priority: form.priority,
+    routeGroup: form.routeGroup,
     thinkingMode: form.thinkingMode,
     reasoningRoundtrip: form.reasoningRoundtrip,
     upstreamTimeoutMs: form.upstreamTimeoutMs,
@@ -453,6 +536,8 @@ export function parseAdvancedUpdate(
   }
   const parsed = providerAdvancedUpdateSchema.safeParse({
     weight: form.weight,
+    priority: form.priority,
+    routeGroup: form.routeGroup,
     thinkingMode: form.thinkingMode,
     reasoningRoundtrip: form.reasoningRoundtrip,
     upstreamTimeoutMs: form.upstreamTimeoutMs,

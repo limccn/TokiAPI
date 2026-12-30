@@ -12,6 +12,8 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import type { FieldErrors, ProviderFormState } from "../form";
 import { ApiKeyMask } from "./api-key-mask";
+import { ModelMappingEditor } from "./model-mapping-editor";
+import { HttpOptionsEditor } from "./http-options-editor";
 
 // ============= 基础信息（Add / Edit basics 共用）=============
 
@@ -34,6 +36,8 @@ export interface ProviderBasicsFieldsProps {
   apiKeyMode: ApiKeyMode;
   /** 编辑态：models 留空 = 保持原映射。新建态：必填。 */
   editing: boolean;
+  /** 可选：来自当前选中厂商预设的推荐模型列表。 */
+  suggestedModels?: readonly string[];
 }
 
 export function ProviderBasicsFields({
@@ -42,6 +46,7 @@ export function ProviderBasicsFields({
   errors,
   apiKeyMode,
   editing,
+  suggestedModels,
 }: ProviderBasicsFieldsProps) {
   return (
     <>
@@ -66,6 +71,7 @@ export function ProviderBasicsFields({
           >
             <option value="openai">openai</option>
             <option value="anthropic">anthropic</option>
+            <option value="gemini">gemini</option>
             {/* 09-28 批次 5：custom = 「OpenAI/Anthropic 兼容的其余上游」，选中即要求
                 显式协议面声明（下方 protocols 字段）；运行时行为由解析真源决定，
                 type 本身只是方言/面表语义的入口。 */}
@@ -132,34 +138,34 @@ export function ProviderBasicsFields({
         // 编辑态才显示（新建态不存在「已存的声明」）；清空回退走 API（PATCH protocols: null），
         // 前端表单 schema 刻意不带该键（update.ts 省略 = 不改动）。
         editing && value.protocolsText.trim() !== "" ? (
-          <p className="text-xs text-muted-foreground">
-            A stored protocol-face declaration remains in effect on this record even while the type
-            is openai/anthropic — switching the type does not clear it. It stays authoritative until
-            removed via the API (PATCH with <code>protocols: null</code>).
-          </p>
+          <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-2 text-xs">
+            <span className="text-muted-foreground">
+              {value.clearProtocols
+                ? "Stored protocol-face declaration will be cleared on save (reverts to type defaults)."
+                : "A stored protocol-face declaration remains in effect even while type is not custom."}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-6 shrink-0 px-2 text-xs"
+              onClick={() => onChange({ clearProtocols: !value.clearProtocols })}
+            >
+              {value.clearProtocols ? "Keep stored" : "Reset to defaults"}
+            </Button>
+          </div>
         ) : null
       )}
 
       <ApiKeyField value={value} onChange={onChange} errors={errors} mode={apiKeyMode} />
 
-      <div className="space-y-2">
-        <Label htmlFor="provider-models">Model mapping (internal=upstream, one per line)</Label>
-        <Textarea
-          id="provider-models"
-          rows={4}
-          placeholder={"gpt-4o=gpt-4o-2024-11-20\nclaude-sonnet=claude-sonnet-4.5"}
-          value={value.modelsText}
-          onChange={(e) => onChange({ modelsText: e.target.value })}
-          aria-invalid={errors.models !== undefined}
-        />
-        {errors.models ? <p className="text-xs text-destructive">{errors.models}</p> : null}
-        {editing ? (
-          <p className="text-xs text-muted-foreground">
-            Leave empty to keep the current mapping (there is no way to clear all mappings — set
-            them individually or recreate the provider).
-          </p>
-        ) : null}
-      </div>
+      <ModelMappingEditor
+        value={value.modelsText}
+        onChange={(modelsText) => onChange({ modelsText })}
+        error={errors.models}
+        editing={editing}
+        suggestedModels={suggestedModels}
+      />
     </>
   );
 }
@@ -252,51 +258,59 @@ export function ProviderAdvancedFields({ value, onChange, errors }: ProviderAdva
   const httpOptionsError = errors.httpOptions ?? null;
   return (
     <>
-      <div className="space-y-2">
-        <Label htmlFor="provider-http-options">HTTP options (JSON, optional)</Label>
-        <Textarea
-          id="provider-http-options"
-          rows={4}
-          className="font-mono text-xs"
-          placeholder={JSON.stringify(
-            { userAgent: "MyAgent/1.0", headers: { "X-Provider": "acme" }, body: { temperature: 0 } },
-            null,
-            2,
-          )}
-          value={value.httpOptionsText}
-          onChange={(e) => onChange({ httpOptionsText: e.target.value })}
-          aria-invalid={httpOptionsError !== null}
-        />
-        <p className="text-xs text-muted-foreground">
-          Overrides User-Agent, adds/overrides headers and body fields on upstream requests. Stored
-          header values are shown masked — leave the field empty to keep them, or retype a full
-          value to replace it.
-        </p>
-        {/* 09-28 批次 5：多协议记录的覆盖面语义（implement.md 批次 5 #3）——httpOptions 是
-            provider 级配置，不按协议面拆分：body/headers 覆盖对这条记录的**所有**协议面生效。 */}
-        <p className="text-xs text-muted-foreground">
-          These overrides apply to every protocol face of this record — body/header rewrites are
-          provider-level, not per-face.
-        </p>
-        {httpOptionsError ? <p className="text-xs text-destructive">{httpOptionsError}</p> : null}
-      </div>
+      <HttpOptionsEditor
+        value={value.httpOptionsText}
+        onChange={(httpOptionsText) => onChange({ httpOptionsText })}
+        error={httpOptionsError}
+      />
 
-      <div className="space-y-2">
-        <Label htmlFor="provider-weight">Weight (load balance)</Label>
-        <Input
-          id="provider-weight"
-          type="number"
-          min={1}
-          max={1000}
-          value={value.weight}
-          onChange={(e) => onChange({ weight: e.target.valueAsNumber || 0 })}
-          aria-invalid={errors.weight !== undefined}
-        />
-        <p className="text-xs text-muted-foreground">
-          Requests are split across providers sharing a model proportionally to weight (1-1000).
-        </p>
-        {errors.weight ? <p className="text-xs text-destructive">{errors.weight}</p> : null}
+      <div className="grid grid-cols-3 gap-3">
+        <div className="space-y-1.5">
+          <Label htmlFor="provider-weight">Weight</Label>
+          <Input
+            id="provider-weight"
+            type="number"
+            min={1}
+            max={1000}
+            value={value.weight}
+            onChange={(e) => onChange({ weight: e.target.valueAsNumber || 0 })}
+            aria-invalid={errors.weight !== undefined}
+          />
+          {errors.weight ? <p className="text-xs text-destructive">{errors.weight}</p> : null}
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="provider-priority">Priority</Label>
+          <Input
+            id="provider-priority"
+            type="number"
+            min={-1000}
+            max={1000}
+            value={value.priority}
+            onChange={(e) =>
+              onChange({ priority: Number.isNaN(e.target.valueAsNumber) ? 0 : e.target.valueAsNumber })
+            }
+            aria-invalid={errors.priority !== undefined}
+          />
+          {errors.priority ? <p className="text-xs text-destructive">{errors.priority}</p> : null}
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="provider-route-group">Route group</Label>
+          <Input
+            id="provider-route-group"
+            placeholder="default"
+            value={value.routeGroup}
+            onChange={(e) => onChange({ routeGroup: e.target.value })}
+            aria-invalid={errors.routeGroup !== undefined}
+          />
+          {errors.routeGroup ? (
+            <p className="text-xs text-destructive">{errors.routeGroup}</p>
+          ) : null}
+        </div>
       </div>
+      <p className="text-xs text-muted-foreground">
+        Higher priority tiers are tried first (e.g. 100 primary, -10 CF AI Gateway fallback);
+        within a tier traffic splits proportionally by weight (1–1000).
+      </p>
 
       <div className="space-y-2">
         <Label htmlFor="provider-thinking-mode">Thinking mode (anthropic upstream)</Label>

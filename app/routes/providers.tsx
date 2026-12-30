@@ -8,16 +8,14 @@
 //   Add provider      → **不拆**（裁决 D13）：新建只有一个入口，不存在「只想改一个字段」的场景。
 // 表单规则与文本互转已移入 modules/providers/form.ts（三处入口共用一份，避免漂移）。
 import { useState } from "react";
+import { Link, useNavigate } from "react-router";
 import { Pencil, Plus, Search, SlidersHorizontal, Trash2, Zap } from "lucide-react";
 import { useProviders } from "@/modules/providers/hooks/use-providers";
 import { useUpdateProvider } from "@/modules/providers/hooks/use-update-provider";
 import { useDeleteProvider } from "@/modules/providers/hooks/use-delete-provider";
+import { useResetCircuit } from "@/modules/providers/hooks/use-reset-circuit";
 import { hasHttpOptions } from "@/modules/providers/form";
 import type { ProviderResponse } from "@/modules/providers/types";
-import { ProviderCreateDialog } from "@/modules/providers/components/provider-create-dialog";
-import { ProviderBasicsDialog } from "@/modules/providers/components/provider-basics-dialog";
-import { ProviderAdvancedDialog } from "@/modules/providers/components/provider-advanced-dialog";
-import { ProviderTestDialog } from "@/modules/providers/components/provider-test-dialog";
 import { ApiKeyMask } from "@/modules/providers/components/api-key-mask";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
@@ -43,21 +41,17 @@ import {
  * 而那会让两个弹窗的字段一起写库、并且 DOM 里出现两个 `id="dialog-title"`
  * （Dialog 原语的 aria-labelledby 指向固定 id）。联合类型让这种状态根本无法构造。
  */
-type DialogState =
-  | { kind: "none" }
-  | { kind: "create" }
-  | { kind: "basics"; provider: ProviderResponse }
-  | { kind: "advanced"; provider: ProviderResponse }
-  | { kind: "test"; provider: ProviderResponse }
-  | { kind: "delete"; provider: ProviderResponse };
+type DialogState = { kind: "none" } | { kind: "delete"; provider: ProviderResponse };
 
 /** 每页条数（批次 L，2026-09-21 用户裁决「下方列表做好分页，每页显示 20 条」）。 */
 const PAGE_SIZE = 20;
 
 export default function ProvidersPage() {
+  const navigate = useNavigate();
   const providersQuery = useProviders();
   const updateProvider = useUpdateProvider();
   const deleteProvider = useDeleteProvider();
+  const resetCircuit = useResetCircuit();
 
   const [dialog, setDialog] = useState<DialogState>({ kind: "none" });
   const closeDialog = () => setDialog({ kind: "none" });
@@ -97,7 +91,7 @@ export default function ProvidersPage() {
         title="Providers"
         description="Upstream AI providers and their model mappings (admin)"
         actions={
-          <Button onClick={() => setDialog({ kind: "create" })}>
+          <Button onClick={() => void navigate("/providers/new")}>
             <Plus aria-hidden="true" />
             Add provider
           </Button>
@@ -169,9 +163,28 @@ export default function ProvidersPage() {
                 <TableBody>
                   {pageItems.map((provider) => (
                     <TableRow key={provider.id}>
-                      <TableCell className="font-medium">{provider.name}</TableCell>
+                      <TableCell className="font-medium">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Link
+                            to={`/providers/${provider.id}`}
+                            className="hover:text-primary hover:underline"
+                          >
+                            {provider.name}
+                          </Link>
+                          {provider.preset ? (
+                            <Badge variant="muted" className="text-[10px]">
+                              {provider.preset}
+                            </Badge>
+                          ) : null}
+                        </div>
+                      </TableCell>
                       <TableCell className="hidden sm:table-cell">
-                        <Badge variant="outline">{provider.type}</Badge>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <Badge variant="outline">{provider.type}</Badge>
+                          <Badge variant="muted" className="font-mono text-[10px]">
+                            P{provider.priority}·{provider.routeGroup}
+                          </Badge>
+                        </div>
                       </TableCell>
                       <TableCell className="max-w-48 truncate text-muted-foreground" title={provider.baseUrl}>
                         {provider.baseUrl}
@@ -192,9 +205,21 @@ export default function ProvidersPage() {
                             {provider.enabled ? "enabled" : "disabled"}
                           </Badge>
                           {provider.circuitBroken ? (
-                            <Badge variant="destructive" title={`Circuit open since ${provider.circuitReason}`}>
-                              circuit open ({provider.circuitReason})
-                            </Badge>
+                            <div className="flex items-center gap-1">
+                              <Badge variant="destructive" title={`Circuit open since ${provider.circuitReason}`}>
+                                circuit open ({provider.circuitReason})
+                              </Badge>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-5 px-1.5 text-[10px]"
+                                disabled={resetCircuit.isPending}
+                                onClick={() => resetCircuit.mutate(provider.id)}
+                              >
+                                Reset
+                              </Button>
+                            </div>
                           ) : null}
                         </div>
                       </TableCell>
@@ -219,7 +244,7 @@ export default function ProvidersPage() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            onClick={() => setDialog({ kind: "basics", provider })}
+                            onClick={() => void navigate(`/providers/${provider.id}`)}
                             aria-label={`Edit basics for ${provider.name}`}
                             title="Edit basics"
                           >
@@ -228,11 +253,8 @@ export default function ProvidersPage() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            onClick={() => setDialog({ kind: "advanced", provider })}
+                            onClick={() => void navigate(`/providers/${provider.id}?tab=advanced`)}
                             aria-label={`Edit advanced options for ${provider.name}`}
-                            // 拆窗后「这条 provider 有没有配高级项」不再靠 Collapsible 自动展开
-                            // 来暴露（那个信号随 Collapsible 一起留在了不拆的 Add 弹窗里），
-                            // 改由 title 提示 —— 不新增视觉语言，但信息不丢。
                             title={
                               hasHttpOptions(provider.httpOptions)
                                 ? "Edit advanced options (HTTP options configured)"
@@ -244,7 +266,7 @@ export default function ProvidersPage() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            onClick={() => setDialog({ kind: "test", provider })}
+                            onClick={() => void navigate(`/providers/${provider.id}?tab=test`)}
                             aria-label={`Test connection for ${provider.name}`}
                             title="Test connection"
                           >
@@ -298,23 +320,6 @@ export default function ProvidersPage() {
           )}
         </CardContent>
       </Card>
-
-      <ProviderCreateDialog open={dialog.kind === "create"} onOpenChange={handleOpenChange} />
-      <ProviderBasicsDialog
-        open={dialog.kind === "basics"}
-        onOpenChange={handleOpenChange}
-        provider={dialog.kind === "basics" ? dialog.provider : null}
-      />
-      <ProviderAdvancedDialog
-        open={dialog.kind === "advanced"}
-        onOpenChange={handleOpenChange}
-        provider={dialog.kind === "advanced" ? dialog.provider : null}
-      />
-      <ProviderTestDialog
-        open={dialog.kind === "test"}
-        onOpenChange={handleOpenChange}
-        provider={dialog.kind === "test" ? dialog.provider : null}
-      />
 
       <Dialog
         open={dialog.kind === "delete"}

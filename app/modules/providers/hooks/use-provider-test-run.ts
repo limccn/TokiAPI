@@ -23,88 +23,128 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePingProvider } from "./use-ping-provider";
 import { useTestProvider } from "./use-test-provider";
+import { useProviderCredits } from "./use-provider-credits";
 import { INITIAL_PHASE, type TestRunPhase } from "../provider-test-state";
-import type { ProviderPingResult } from "../types";
+import type { ProviderCreditsOutput, ProviderPingResult } from "../types";
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Request failed";
 }
 
+export type CreditsState =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "done"; data: ProviderCreditsOutput };
+
 export interface ProviderTestRun {
   phase: TestRunPhase;
-  /** 重跑整轮两步（不在「只重跑协议」上开分支：不引入没被测过的状态）。 */
-  restart: () => void;
+  credits: CreditsState;
+  /** 重跑整轮两步（可传入用户指定的新 model）。 */
+  restart: (overrideModel?: string) => void;
 }
 
 /** 相位 + 它属于哪一轮（`key`）。两者一起存，才能在渲染期判断「这个相位还作数吗」。 */
 interface PhaseSlot {
   key: string;
   phase: TestRunPhase;
+  credits: CreditsState;
 }
 
-export function useProviderTestRun(open: boolean, providerId: number | null): ProviderTestRun {
+export function useProviderTestRun(
+  open: boolean,
+  providerId: number | null,
+  options: { category?: "all" | "chat"; initialModel?: string } = {},
+): ProviderTestRun {
   const ping = usePingProvider();
   const test = useTestProvider();
-  // 相位**连同它属于哪一轮**一起存（见下方 runKey）：单存相位的话，关窗重开后首帧会拿上一轮的
-  // 结果渲染一次 —— 协议行「闪回」是本批次要防的缺陷（探针 O5 的判别性用例）。
-  const [slot, setSlot] = useState<PhaseSlot>({ key: "", phase: INITIAL_PHASE });
+  const creditsMut = useProviderCredits();
+  const category = options.category ?? "all";
+  const [slot, setSlot] = useState<PhaseSlot>({
+    key: "",
+    phase: INITIAL_PHASE,
+    credits: { kind: "idle" },
+  });
   const [runSeq, setRunSeq] = useState(0);
-  // 当前轮次号：只有仍是当前轮的响应才允许改状态 / 触发第二步
+  const modelRef = useRef<string | undefined>(options.initialModel);
   const ticketRef = useRef(0);
 
-  // mutateAsync 在 react-query 里是稳定引用
   const { mutateAsync: pingAsync } = ping;
   const { mutateAsync: testAsync } = test;
+  const { mutateAsync: creditsAsync } = creditsMut;
 
-  // 本轮身份 = provider + 第几次跑。关窗时为 ""（任何相位都不再匹配）。
   const runKey = open && providerId !== null ? `${providerId}#${runSeq}` : "";
-  // **结构性防串台**：相位只在仍属于当前轮时才被显示，否则一律按首帧处理。
-  // 比「依赖 effect 在下一 tick 把状态改回来」强：那条路上有一帧是上一轮的画面
-  // （重测时尤其明显：点 Test again 后旧结果会先留在屏幕上）。这里不涉及 effect 时序。
   const phase = slot.key === runKey ? slot.phase : INITIAL_PHASE;
+  const credits: CreditsState = slot.key === runKey ? slot.credits : { kind: "idle" };
 
   useEffect(() => {
-    // 早退（未打开 / 没有 provider）。StrictMode 的两次挂载调用都命中这里 ⇒ 零请求（见文件头）。
     if (!open || providerId === null) {
-      // 关窗即清空相位：重开时首帧就是 pinging，不会闪回上一轮（runKey 此时已变 ""，
-      // 这一句是为了「重开后 runKey 又会变回同一个值」的那个缝隙）。
-      setSlot({ key: "", phase: INITIAL_PHASE });
+      setSlot({ key: "", phase: INITIAL_PHASE, credits: { kind: "idle" } });
       return;
     }
     const key = `${providerId}#${runSeq}`;
-    const put = (next: TestRunPhase) => {
-      setSlot({ key, phase: next });
+    const putPhase = (next: TestRunPhase) => {
+      setSlot((prev) => ({
+        key,
+        phase: next,
+        credits: prev.key === key ? prev.credits : { kind: "idle" },
+      }));
+    };
+    const putCredits = (next: CreditsState) => {
+      setSlot((prev) => (prev.key === key ? { ...prev, credits: next } : prev));
     };
     const ticket = ++ticketRef.current;
     const alive = () => ticketRef.current === ticket;
 
-    put({ kind: "pinging" });
+    setSlot({ key, phase: { kind: "pinging" }, credits: { kind: "idle" } });
 
     void (async () => {
-      // 第一步：联通性。失败时靠 `stage` 分辨归因（ping 挂了 ⇒ 没有 ping 结果可显示）。
       let stage: "ping" | "test" = "ping";
       let pingResult: ProviderPingResult | null = null;
       try {
         const pingOut = await pingAsync(providerId);
         if (!alive()) {
-          return; // 关窗 / 重测 / 换了 provider：本轮作废，别污染新轮的状态
+          return;
         }
         pingResult = pingOut.ping;
         const reachable = pingResult;
         if (!reachable.reachable) {
-          // **未联通 ⇒ 到此为止**：一条模型调用都不发（这是本批次的核心语义）
-          put({ kind: "skipped", ping: reachable });
+          putPhase({ kind: "skipped", ping: reachable });
           return;
         }
 
-        // 第二步：三条协议。先落 ping 相位再起飞，保证「ping 结果已经显示出来了」
-        put({ kind: "probing", ping: reachable });
+        // 连通后并发查询可用 Credit 余额（旁路只读，失败不影响协议探活）
+        putCredits({ kind: "loading" });
+        void creditsAsync(providerId)
+          .then((data) => {
+            if (alive()) {
+              putCredits({ kind: "done", data });
+            }
+          })
+          .catch(() => {
+            if (alive()) {
+              putCredits({
+                kind: "done",
+                data: {
+                  success: true,
+                  supported: false,
+                  reason: "Credit balance check unavailable.",
+                },
+              });
+            }
+          });
+
+        putPhase({ kind: "probing", ping: reachable });
         stage = "test";
-        const testOut = await testAsync(providerId);
+        const selectedModel = modelRef.current?.trim() || undefined;
+        const testOut = await testAsync({
+          id: providerId,
+          category,
+          ...(selectedModel ? { model: selectedModel } : {}),
+        });
         if (!alive()) {
           return;
         }
-        put({
+        putPhase({
           kind: "ready",
           ping: reachable,
           model: testOut.model,
@@ -115,8 +155,7 @@ export function useProviderTestRun(open: boolean, providerId: number | null): Pr
         if (!alive()) {
           return;
         }
-        // ping 阶段的失败 ⇒ 没有任何 ping 结果可显示（ping: null，视图据此只出错、不画行）
-        put({
+        putPhase({
           kind: "failed",
           ping: stage === "test" ? pingResult : null,
           message: messageOf(error),
@@ -124,17 +163,17 @@ export function useProviderTestRun(open: boolean, providerId: number | null): Pr
       }
     })();
 
-    // 清理 = 本轮作废：关窗、切 provider、restart（runSeq 变化）、卸载都走这里。
-    // 已经在途的请求无法撤回（如实写在 spec 里），但它的结果不会再被采用、
-    // 更不会触发第二步 —— 「关窗即停」的落点就在这一行。
     return () => {
       ticketRef.current++;
     };
-  }, [open, providerId, runSeq, pingAsync, testAsync]);
+  }, [open, providerId, runSeq, category, pingAsync, testAsync, creditsAsync]);
 
-  const restart = useCallback(() => {
+  const restart = useCallback((overrideModel?: string) => {
+    if (overrideModel !== undefined) {
+      modelRef.current = overrideModel;
+    }
     setRunSeq((n) => n + 1);
   }, []);
 
-  return { phase, restart };
+  return { phase, credits, restart };
 }
