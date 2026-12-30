@@ -186,7 +186,7 @@ describe("白名单 ↔ seed.sql 一致性（防漂移）", () => {
     const models = [...seedSql.matchAll(/^\s*\('([^']+)',/gm)]
       .map((m) => m[1])
       .filter((name): name is string => name !== undefined);
-    expect(models).toHaveLength(45);
+    expect(models).toHaveLength(55);
     const unresolved = models.filter((model) => gatewayModelToSlug(model) === null);
     expect(unresolved).toEqual([]);
   });

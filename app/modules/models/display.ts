@@ -261,3 +261,120 @@ export function snapToTier(tokens: number | null): string {
   }
   return bestValue;
 }
+
+// ============= Vendor (OpenRouter prefix) & Model Type classification =============
+
+export type ModelVendorId =
+  | "openai"
+  | "anthropic"
+  | "google"
+  | "deepseek"
+  | "qwen"
+  | "z-ai"
+  | "moonshotai"
+  | "xiaomi"
+  | "tencent"
+  | "minimax"
+  | "typesafe"
+  | "black-forest-labs"
+  | "other";
+
+export type ModelKind = "text" | "image" | "decision" | "embedding";
+
+export const MODEL_VENDOR_META: Readonly<Record<ModelVendorId, { label: string }>> = {
+  openai: { label: "OpenAI" },
+  anthropic: { label: "Anthropic" },
+  google: { label: "Google" },
+  deepseek: { label: "DeepSeek" },
+  qwen: { label: "Qwen" },
+  "z-ai": { label: "Zhipu" },
+  moonshotai: { label: "Moonshot" },
+  xiaomi: { label: "Xiaomi" },
+  tencent: { label: "Tencent" },
+  minimax: { label: "MiniMax" },
+  typesafe: { label: "TypeSafe" },
+  "black-forest-labs": { label: "BFL" },
+  other: { label: "Other" },
+};
+
+export const MODEL_KIND_META: Readonly<Record<ModelKind, { label: string }>> = {
+  text: { label: "Text" },
+  image: { label: "Image" },
+  decision: { label: "Decision" },
+  embedding: { label: "Embedding" },
+};
+
+const OR_PREFIX_TO_VENDOR: Readonly<Record<string, ModelVendorId>> = {
+  openai: "openai",
+  anthropic: "anthropic",
+  google: "google",
+  deepseek: "deepseek",
+  qwen: "qwen",
+  "z-ai": "z-ai",
+  zhipu: "z-ai",
+  moonshotai: "moonshotai",
+  xiaomi: "xiaomi",
+  tencent: "tencent",
+  minimax: "minimax",
+  typesafe: "typesafe",
+  "black-forest-labs": "black-forest-labs",
+};
+
+/** Infer provider from OpenRouter `vendor/model` prefix or bare model ID. */
+export function inferModelVendor(model: string): ModelVendorId {
+  const lower = model.trim().toLowerCase();
+  const slashIdx = lower.indexOf("/");
+  if (slashIdx > 0) {
+    const prefix = lower.slice(0, slashIdx);
+    const mapped = OR_PREFIX_TO_VENDOR[prefix];
+    if (mapped) return mapped;
+  }
+  const bare = slashIdx > 0 ? lower.slice(slashIdx + 1) : lower;
+  if (
+    bare.startsWith("gpt") ||
+    bare.startsWith("o1") ||
+    bare.startsWith("o3") ||
+    bare.startsWith("o4") ||
+    bare.startsWith("dall-e") ||
+    bare.startsWith("text-embedding")
+  ) {
+    return "openai";
+  }
+  if (bare.startsWith("claude")) return "anthropic";
+  if (bare.startsWith("gemini") || bare.startsWith("imagen") || bare.startsWith("veo")) {
+    return "google";
+  }
+  if (bare.startsWith("deepseek")) return "deepseek";
+  if (bare.startsWith("qwen")) return "qwen";
+  if (bare.startsWith("glm")) return "z-ai";
+  if (bare.startsWith("kimi")) return "moonshotai";
+  if (bare.startsWith("mimo")) return "xiaomi";
+  if (bare.startsWith("hy")) return "tencent";
+  if (bare.startsWith("minimax")) return "minimax";
+  if (bare.startsWith("jev") || bare.startsWith("systemone")) return "typesafe";
+  if (bare.startsWith("flux")) return "black-forest-labs";
+  return "other";
+}
+
+/** Infer model modality / type (Text, Image, Decision, Embedding). */
+export function inferModelType(model: string): ModelKind {
+  const lower = model.trim().toLowerCase();
+  const bare = lower.includes("/") ? lower.slice(lower.indexOf("/") + 1) : lower;
+  if (bare.startsWith("jev") || bare.includes("systemone") || bare.includes("decision")) {
+    return "decision";
+  }
+  if (
+    bare.includes("image") ||
+    bare.startsWith("imagen") ||
+    bare.startsWith("dall-e") ||
+    bare.startsWith("flux") ||
+    bare.includes("sdxl") ||
+    bare.includes("stable-diffusion")
+  ) {
+    return "image";
+  }
+  if (bare.includes("embedding") || bare.startsWith("embed") || bare.startsWith("bge-")) {
+    return "embedding";
+  }
+  return "text";
+}
