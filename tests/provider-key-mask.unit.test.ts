@@ -23,6 +23,8 @@ function provider(overrides: Partial<Provider> = {}): Provider {
     models: JSON.stringify({ "gpt-4o": "gpt-4o-2024-11-20" }),
     httpOptionsEnc: null,
     weight: 1,
+    priority: 0,
+    routeGroup: "default",
     thinkingMode: null,
     reasoningRoundtrip: false,
     upstreamTimeoutMs: null,

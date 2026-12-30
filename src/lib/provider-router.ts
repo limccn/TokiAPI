@@ -7,22 +7,27 @@ import type { Provider } from "../db/schema";
 export interface RouteCandidate {
   providerId: number;
   weight: number;
+  /** 优先级梯队（Wave 5）：越大越优先，缺省 0。 */
+  priority?: number;
+  /** 路由分组（Wave 5）：缺省 "default"。 */
+  routeGroup?: string;
 }
 
 /** 上游失败分类 → 断路器 reason（保留分类供管理面展示/诊断）。 */
-export type CircuitReason = "network" | "timeout" | "5xx" | "429";
+export type CircuitReason = "network" | "timeout" | "5xx" | "429" | "auth" | "quota";
 
 export const CIRCUIT_KEY_PREFIX = "circuit:";
 /**
- * 断路器 TTL：统一 60s — Cloudflare KV expirationTtl 最小值为 60，
- * 设计中的 429 短 TTL（30s）不可行（实测 miniflare 拒绝 <60 的 TTL）。
- * 60s 窗口内跳过断路 provider，到期自动恢复（open 态标准语义）。
+ * 断路器 TTL：临时故障 60s（Cloudflare KV 最小 TTL）；
+ * 凭据失效/配额耗尽（auth/quota，401/402）600s 长冷却，避免反复撞死号。
  */
 export const CIRCUIT_TTL_SECONDS: Record<CircuitReason, number> = {
   network: 60,
   timeout: 60,
   "5xx": 60,
   "429": 60,
+  auth: 600,
+  quota: 600,
 };
 
 /** DB providers 行 → 候选（weight 缺失/非法按 1 兜底，防御性）。 */
@@ -30,6 +35,8 @@ export function toCandidates(rows: Provider[]): RouteCandidate[] {
   return rows.map((r) => ({
     providerId: r.id,
     weight: typeof r.weight === "number" && r.weight >= 1 ? r.weight : 1,
+    priority: typeof r.priority === "number" ? r.priority : 0,
+    routeGroup: typeof r.routeGroup === "string" && r.routeGroup.length > 0 ? r.routeGroup : "default",
   }));
 }
 
@@ -83,15 +90,18 @@ export function pickIndex(slot: number, map: { cum: number[]; total: number }): 
 }
 
 /**
- * keyId 级哈希选择：同 keyId + 同候选池恒同落点（粘性）；权重按槽位比例分配。
- * 单候选直接返回（零计算）。权重配置变更 → 槽位重分布（配置变更语义，可接受）。
+ * 亲和哈希选择：同 affinitySeed（sessionId / prompt_cache_key / keyId）+ 同候选池恒同落点（粘性）；
+ * 权重按槽位比例分配。单候选直接返回（零计算）。
  */
-export function pickProvider(candidates: RouteCandidate[], keyId: number): RouteCandidate {
+export function pickProvider(
+  candidates: RouteCandidate[],
+  affinitySeed: number | string,
+): RouteCandidate {
   if (candidates.length === 1) {
     return atOrThrow(candidates, 0, "pickProvider");
   }
   const map = buildSlotMap(candidates);
-  return atOrThrow(candidates, pickIndex(fnv1a32(String(keyId)), map), "pickProvider");
+  return atOrThrow(candidates, pickIndex(fnv1a32(String(affinitySeed)), map), "pickProvider");
 }
 
 /** 断路器键（CACHE_KV 复用；与缓存键（keyId:model:hash）前缀隔离，无冲突）。 */
@@ -118,7 +128,7 @@ export async function readCircuit(
     if (parsed && typeof parsed === "object") {
       const o = parsed as Record<string, unknown>;
       const at = typeof o.at === "number" ? o.at : Date.now();
-      const reason = ["network", "timeout", "5xx", "429"].includes(String(o.reason))
+      const reason = ["network", "timeout", "5xx", "429", "auth", "quota"].includes(String(o.reason))
         ? (o.reason as CircuitReason)
         : "5xx";
       return { at, reason };
@@ -156,34 +166,100 @@ export async function openCircuit(
   lastOpenedAt.set(providerId, Date.now());
 }
 
+/** 管理员手动重置断路器（Wave 5）：立即删除 KV 断路键并清除写抑制状态。 */
+export async function resetCircuit(kv: KVNamespace, providerId: number): Promise<void> {
+  await kv.delete(circuitKey(providerId));
+  lastOpenedAt.delete(providerId);
+}
+
 /** 测试隔离：清空写抑制状态。 */
 export function resetOpenSuppressionForTest(): void {
   lastOpenedAt.clear();
 }
 
+/** 按 priority 降序分桶（同优先级保持原顺序）。 */
+function groupByPriorityDesc(candidates: RouteCandidate[]): RouteCandidate[][] {
+  const buckets = new Map<number, RouteCandidate[]>();
+  for (const c of candidates) {
+    const p = c.priority ?? 0;
+    const list = buckets.get(p);
+    if (list) {
+      list.push(c);
+    } else {
+      buckets.set(p, [c]);
+    }
+  }
+  const sortedPriorities = [...buckets.keys()].sort((a, b) => b - a);
+  return sortedPriorities.map((p) => buckets.get(p) ?? []);
+}
+
 /**
- * 首选（hash 落点）断路 → 按 id 升序取下一健康候选；全部断路返回 null（调用方 502）。
- * 典型路径 1 次 KV 读（首选健康）；首选断路时最多读全部候选。
+ * 优先级分层 + 亲和哈希选路（Wave 5）：
+ * 按 priority 降序逐梯队查找，在最高可用梯队内先取 affinitySeed 落点，断路则顺延同梯队其余健康候选；
+ * 整梯队全断路才降级到下一梯队；全部断路返回 null（调用方 502）。
  */
 export async function pickHealthyProvider(
   candidates: RouteCandidate[],
-  keyId: number,
+  affinitySeed: number | string,
   isOpen: (providerId: number) => Promise<boolean>,
 ): Promise<RouteCandidate | null> {
   if (candidates.length === 1) {
     return atOrThrow(candidates, 0, "pickHealthyProvider");
   }
-  const primary = pickProvider(candidates, keyId);
-  if (!(await isOpen(primary.providerId))) {
-    return primary;
-  }
-  for (const c of candidates) {
-    if (c.providerId === primary.providerId) {
-      continue;
+  const tiers = groupByPriorityDesc(candidates);
+  for (const tier of tiers) {
+    const primary = pickProvider(tier, affinitySeed);
+    if (!(await isOpen(primary.providerId))) {
+      return primary;
     }
-    if (!(await isOpen(c.providerId))) {
-      return c;
+    for (const c of tier) {
+      if (c.providerId === primary.providerId) {
+        continue;
+      }
+      if (!(await isOpen(c.providerId))) {
+        return c;
+      }
     }
   }
   return null;
+}
+
+/**
+ * 构造首字节前多跳尝试计划（Wave 5，默认最多 3 跳）：
+ * 按 priority 降序，从最高健康梯队的亲和落点开始，依次补齐同梯队及更低梯队的健康候选。
+ */
+export async function buildAttemptPlan(
+  candidates: RouteCandidate[],
+  affinitySeed: number | string,
+  isOpen: (providerId: number) => Promise<boolean>,
+  maxAttempts = 3,
+): Promise<RouteCandidate[]> {
+  const limit = Math.max(1, maxAttempts);
+  const picked: RouteCandidate[] = [];
+  const seen = new Set<number>();
+  const tiers = groupByPriorityDesc(candidates);
+
+  for (const tier of tiers) {
+    if (picked.length >= limit) {
+      break;
+    }
+    const primary = pickProvider(tier, affinitySeed);
+    if (!seen.has(primary.providerId) && !(await isOpen(primary.providerId))) {
+      picked.push(primary);
+      seen.add(primary.providerId);
+    }
+    for (const c of tier) {
+      if (picked.length >= limit) {
+        break;
+      }
+      if (seen.has(c.providerId)) {
+        continue;
+      }
+      if (!(await isOpen(c.providerId))) {
+        picked.push(c);
+        seen.add(c.providerId);
+      }
+    }
+  }
+  return picked;
 }

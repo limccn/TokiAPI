@@ -223,6 +223,8 @@ export const apiKeys = sqliteTable(
     cacheTtl: integer("cache_ttl")
       .notNull()
       .default(DEFAULT_CACHE_TTL_SECONDS), // 秒
+    // 允许访问的渠道分组（Wave 5：JSON string[]，NULL ≡ 不限，存量 Key 零断流）
+    allowedGroups: text("allowed_groups"),
     createdAt: integer("created_at", { mode: "timestamp" })
       .notNull()
       .$defaultFn(() => new Date()),
@@ -249,6 +251,10 @@ export const providers = sqliteTable(
     httpOptionsEnc: text("http_options_enc"),
     // 负载均衡权重：多 provider 供同一模型时按 weight 比例分配（槽位法），默认 1 均分
     weight: integer("weight").notNull().default(1),
+    // 优先级梯队（Wave 5，New API / Magpie 对齐）：数值越大优先级越高，高梯队全失败才降级
+    priority: integer("priority").notNull().default(0),
+    // 路由分组（Wave 5：列名 route_group 避开 SQLite GROUP 保留字）
+    routeGroup: text("route_group").notNull().default("default"),
     // 思考模式（R2，09-01-reasoning-effort-mapping）：NULL ≡ auto（自适应线优先）；
     // 'adaptive' 强制自适应线（thinking:{type:"adaptive"}+output_config:{effort}）；
     // 'budget' 旧模型线（thinking:{type:"enabled",budget_tokens}，仅服务 R1 逐字透传；

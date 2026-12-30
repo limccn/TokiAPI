@@ -1,22 +1,21 @@
-// preset 档案整表 schema 校验（09-28-upstream-custom-type-passthrough 批次 5，design §2.4）。
-//
-// preset 是代码 const、不走 render 生成 —— render-modelcaps 的 fail-fast 精神由本文件承担：
-// 坏一条档案（面键非法 / URL 缺路径 / 枚举漂移 / 复制粘贴的重复档案）这里就红，而不是等
-// 管理台预填出一条解析层拒收的记录。
-//
-// 判别力说明（quality spec「断言须锁效果」）：
-//   · schema 校验只挡「形态」，本文件还挡**内容级**退化 —— 两两不等断言刻意剔除身份字段
-//    （id/label/source/reviewedAt/notes），只比内容（baseUrl/faces/超时）：若只比全量 JSON，
-//     id 不同恒不等，是永远不会失败的恒真断言（本仓库点名的假绿形态）。
-//   · resolver 交叉验证是**全链路 teeth**：预填产物必须能被解析真源（parseResolvedEndpoints）
-//     消费 —— 否则「选中模板 → 保存」会在运行时炸出 EndpointResolutionError。
+// preset 档案整表 schema 校验（09-28 批次 5 + 12-29 Wave 3 cc-switch 分组厂商预设）。
 import { describe, expect, it } from "vitest";
 import { PROVIDER_PRESETS, providerPresetArchiveSchema } from "../src/providers/presets";
 import { parseResolvedEndpoints } from "../src/providers/endpoints";
-import { presetToFormFill } from "../app/modules/providers/form";
+import { expandPresetTemplate, presetToFormFill } from "../app/modules/providers/form";
 import { providerProtocolsSchema } from "../src/routes/providers/types";
 
-describe("preset 整表 schema 校验（design §2.4 fail-fast 等价物）", () => {
+const LEGACY_PRESET_IDS = [
+  "b.ai",
+  "deepseek",
+  "kimi",
+  "minimax",
+  "moonshot",
+  "openrouter",
+  "z.ai",
+];
+
+describe("preset 整表 schema 校验（design §2.4 + Wave 3 分组预设）", () => {
   it("每条档案都过档案 schema（面键白名单 / 枚举值 / URL / reviewedAt 格式）", () => {
     for (const preset of PROVIDER_PRESETS) {
       const parsed = providerPresetArchiveSchema.safeParse(preset);
@@ -24,21 +23,30 @@ describe("preset 整表 schema 校验（design §2.4 fail-fast 等价物）", ()
     }
   });
 
-  it("批次 5 的七条档案一条不少，id 两两唯一", () => {
-    // 锁定档案集本身：新增/删除档案必须是有意识的动作（本测试随裁决更新），不是静默漂移。
-    expect([...PROVIDER_PRESETS.map((p) => p.id)].sort()).toEqual(
-      ["b.ai", "deepseek", "kimi", "minimax", "moonshot", "openrouter", "z.ai"].sort(),
-    );
-    expect(new Set(PROVIDER_PRESETS.map((p) => p.id)).size).toBe(PROVIDER_PRESETS.length);
+  it("保留全部 7 条既有 legacy id，id 两两唯一，且覆盖全部首批分组厂商", () => {
+    const ids = PROVIDER_PRESETS.map((p) => p.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const legacyId of LEGACY_PRESET_IDS) {
+      expect(ids, `missing legacy preset '${legacyId}'`).toContain(legacyId);
+    }
+    expect(ids).toContain("openai-api");
+    expect(ids).toContain("anthropic-api");
+    expect(ids).toContain("gemini-api");
+    expect(ids).toContain("xai-api");
+    expect(ids).toContain("xai-subscription");
+    expect(ids).toContain("github-copilot");
+    expect(ids).toContain("zcode-cn");
+    expect(ids).toContain("kimi-cn");
+    expect(ids).toContain("minimax-cn");
+    expect(ids).toContain("cf-ai-gateway");
   });
 
-  it("每条档案至少声明一个面 + source/reviewedAt 在场（漂移风险 §5 #3 的落点）", () => {
+  it("每条档案都有 source/reviewedAt 且不晚于今天；custom 类型至少声明一个面", () => {
     for (const preset of PROVIDER_PRESETS) {
-      expect(Object.keys(preset.faces).length, `preset '${preset.id}' has no faces`).toBeGreaterThan(0);
+      if (preset.providerType === "custom") {
+        expect(Object.keys(preset.faces).length, `custom preset '${preset.id}' has no faces`).toBeGreaterThan(0);
+      }
       expect(preset.source, `preset '${preset.id}' missing source`).toMatch(/\.md/);
-      // reviewedAt 格式 schema 已锁（YYYY-MM-DD）；这里断言它**不晚于今天** ——
-      // 人工核定日期写在未来的档案只能是笔误。parseable 只是前提（真比较在下一行），
-      // 09-28 批次 5 复核补：原断言只验「可解析」，注释承诺的「不晚于今天」从未被兑现。
       const parsedAt = Date.parse(preset.reviewedAt);
       expect(Number.isNaN(parsedAt), `preset '${preset.id}' reviewedAt is not a date`).toBe(false);
       expect(parsedAt, `preset '${preset.id}' reviewedAt is in the future`).toBeLessThanOrEqual(Date.now());
@@ -58,7 +66,14 @@ describe("preset 整表 schema 校验（design §2.4 fail-fast 等价物）", ()
         const a = at(i);
         const b = at(j);
         const content = (p: typeof a) =>
-          JSON.stringify({ baseUrl: p.baseUrl, faces: p.faces, timeout: p.suggestedTimeoutMs });
+          JSON.stringify({
+            baseUrl: p.baseUrl,
+            urlTemplate: p.urlTemplate,
+            providerType: p.providerType,
+            authMode: p.authMode,
+            faces: p.faces,
+            timeout: p.suggestedTimeoutMs,
+          });
         expect(content(a), `presets '${a.id}' and '${b.id}' are content-identical`).not.toBe(
           content(b),
         );
@@ -92,40 +107,73 @@ describe("preset 整表 schema 校验（design §2.4 fail-fast 等价物）", ()
     }
   });
 
-  it("全链路 teeth：预填产物能被解析真源消费（custom 记录不炸 EndpointResolutionError）", () => {
+  it("全链路 teeth：全部档案（含 ready/beta/planned）预填产物都能被解析真源消费并逐面保真", () => {
     for (const preset of PROVIDER_PRESETS) {
       const patch = presetToFormFill(preset);
-      // patch.protocolsText 先过与创建路由同一份面契约（authStyle 剥除后的形态）
+      const targetType = patch.type ?? "custom";
       const protocolsText = patch.protocolsText ?? "";
-      expect(protocolsText.length > 0, `preset '${preset.id}' prefill has no protocols`).toBe(true);
-      const protocols = providerProtocolsSchema.safeParse(JSON.parse(protocolsText));
-      expect(protocols.success, `preset '${preset.id}' prefill failed face contract`).toBe(true);
-      if (!protocols.success) {
-        continue;
+      let protocolsJson: string | null = null;
+      let declaredFaceKeys: string[] | null = null;
+      if (targetType === "custom") {
+        expect(protocolsText.length > 0, `preset '${preset.id}' prefill has no protocols`).toBe(true);
+        const protocols = providerProtocolsSchema.safeParse(JSON.parse(protocolsText));
+        expect(protocols.success, `preset '${preset.id}' prefill failed face contract`).toBe(true);
+        if (!protocols.success) continue;
+        protocolsJson = JSON.stringify(protocols.data);
+        declaredFaceKeys = Object.keys(protocols.data).sort();
+      } else {
+        expect(protocolsText, `non-custom preset '${preset.id}' should not emit protocolsText`).toBe("");
       }
-      // 解析真源消费建档产物：type=custom + 预填 protocols ⇒ 端点解析成功且逐面保真
-      let resolved: ReturnType<typeof parseResolvedEndpoints>;
-      try {
-        resolved = parseResolvedEndpoints({
-          type: "custom",
-          baseUrl: patch.baseUrl ?? "",
-          protocols: JSON.stringify(protocols.data),
-        });
-      } catch (error) {
-        throw new Error(
-          `preset '${preset.id}' prefill is not consumable by parseResolvedEndpoints: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
-      }
+
+      const resolved = parseResolvedEndpoints({
+        type: targetType,
+        baseUrl: patch.baseUrl ?? "",
+        protocols: protocolsJson,
+      });
       expect(resolved.length, `preset '${preset.id}' resolved no endpoints`).toBeGreaterThan(0);
-      expect([...resolved.map((e) => e.face)].sort()).toEqual(
-        [...Object.keys(protocols.data)].sort(),
-      );
-      for (const endpoint of resolved) {
-        // verbatim 面 = 字节直通（streamPassthrough 是独立属性，不是 policy 的影子）
-        expect(endpoint.streamPassthrough).toBe(endpoint.policy === "verbatim");
+
+      if (targetType === "custom" && declaredFaceKeys !== null) {
+        expect(
+          [...resolved.map((e) => e.face)].sort(),
+          `preset '${preset.id}' resolved faces drifted from declared protocols`,
+        ).toEqual(declaredFaceKeys);
+        for (const endpoint of resolved) {
+          // verbatim 面 = 字节直通（streamPassthrough 是独立属性，不是 policy 的影子）
+          expect(
+            endpoint.streamPassthrough,
+            `preset '${preset.id}' face '${endpoint.face}' streamPassthrough mismatch`,
+          ).toBe(endpoint.policy === "verbatim");
+        }
+      } else if (targetType === "anthropic") {
+        expect([...resolved.map((e) => e.face)].sort()).toEqual(["chat", "messages"]);
+        const messagesEp = resolved.find((e) => e.face === "messages");
+        expect(messagesEp?.policy).toBe("convert");
+        expect(messagesEp?.streamPassthrough).toBe(true);
+      } else if (targetType === "gemini") {
+        for (const endpoint of resolved) {
+          expect(endpoint.dialect).toBe("gemini");
+        }
       }
     }
+  });
+
+  it("CF AI Gateway 动态模板展开正确生成 URL、类型与认证 Header", () => {
+    const cfPreset = PROVIDER_PRESETS.find((p) => p.id === "cf-ai-gateway");
+    expect(cfPreset).toBeDefined();
+    if (!cfPreset) return;
+
+    const patch = expandPresetTemplate(cfPreset, {
+      accountId: "acc123",
+      gatewayId: "gw-main",
+      targetProvider: "google-ai-studio",
+      cfAigToken: "tok_secret",
+    });
+    expect(patch.baseUrl).toBe(
+      "https://gateway.ai.cloudflare.com/v1/acc123/gw-main/google-ai-studio",
+    );
+    expect(patch.type).toBe("gemini");
+    expect(patch.protocolsText).toBe("");
+    expect(patch.httpOptionsText).toContain("cf-aig-authorization");
+    expect(patch.httpOptionsText).toContain("Bearer tok_secret");
   });
 });

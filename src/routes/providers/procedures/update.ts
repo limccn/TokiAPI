@@ -57,6 +57,8 @@ export function updateProviderRoute(app: Hono<AppEnv>): void {
       if (body.baseUrl !== undefined) patch.baseUrl = body.baseUrl;
       if (body.enabled !== undefined) patch.enabled = body.enabled;
       if (body.weight !== undefined) patch.weight = body.weight;
+      if (body.priority !== undefined) patch.priority = body.priority;
+      if (body.routeGroup !== undefined) patch.routeGroup = body.routeGroup;
       if (body.models !== undefined) patch.models = JSON.stringify(body.models);
       if (body.apiKey !== undefined) {
         patch.apiKeyEnc = await encryptSecret(body.apiKey, c.env.GATEWAY_SECRET_KEY);

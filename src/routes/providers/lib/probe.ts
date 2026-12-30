@@ -40,6 +40,7 @@
 // （那是真实流量的职责）；「声明此端点」是显式人工动作（procedures/declare-endpoint.ts），
 // 探测与声明之间没有任何自动通路（design §6.2：防「偶发红 ⇒ 抹掉已生效的声明」）。
 import { applyHttpBody, buildUpstreamHeaders } from "../../../providers/http-options";
+import { geminiEmbedUrl, geminiGenerateUrl } from "../../../providers/gemini";
 import {
   DEFAULT_UPSTREAM_TIMEOUT_MS,
   describeFetchFailure,
@@ -122,15 +123,17 @@ const PROBE_FACE_LABELS: Record<ProviderFace, string> = {
   embeddings: "Embeddings",
   messages: "Messages",
   responses: "Responses",
+  systemone: "System One (Jev)",
 };
 
 const PROBE_DIALECT_LABELS: Record<EndpointDialect, string> = {
   openai: "OpenAI",
   anthropic: "Anthropic",
+  gemini: "Gemini",
 };
 
 /**
- * 方言 → 默认鉴权头。与生产适配器的默认头同款（x-api-key + anthropic-version / Bearer）；
+ * 方言 → 默认鉴权头。与生产适配器的默认头同款（x-api-key + anthropic-version / x-goog-api-key / Bearer）；
  * 设计约定（Phase 3B / D4 固化）：默认严格遵循方言标准鉴权头，不自动混发 Authorization；
  * 若上游需要非标准鉴权头（如聚合代理），由 provider 的 `httpOptions.headers` 显式覆盖。
  */
@@ -142,13 +145,19 @@ function probeHeaders(dialect: EndpointDialect, apiKey: string): Record<string, 
       "anthropic-version": "2023-06-01",
     };
   }
+  if (dialect === "gemini") {
+    return {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey,
+    };
+  }
   return { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` };
 }
 
 /**
  * 面探测的最小请求体（配 httpOptions 覆盖前）。anthropic 方言只有 Messages API 一种
- * 请求形态（legacy anthropic 的 chat 面与 messages 面打同一个端点，体相同）；openai 方言
- * 按面分体。embeddings 没有 max_tokens / stream 这类生成参数，最小体就是 model + input。
+ * 请求形态（legacy anthropic 的 chat 面与 messages 面打同一个端点，体相同）；gemini 方言
+ * 按 chat / embeddings 分别构造 generateContent / embedContent 体；openai 方言按面分体。
  */
 function probeBody(
   dialect: EndpointDialect,
@@ -160,6 +169,18 @@ function probeBody(
       model,
       max_tokens: PROBE_MAX_TOKENS,
       messages: [{ role: "user", content: PROBE_PROMPT }],
+    };
+  }
+  if (dialect === "gemini") {
+    if (face === "embeddings") {
+      return {
+        model: `models/${model}`,
+        content: { parts: [{ text: PROBE_PROMPT }] },
+      };
+    }
+    return {
+      contents: [{ role: "user", parts: [{ text: PROBE_PROMPT }] }],
+      generationConfig: { maxOutputTokens: PROBE_MAX_TOKENS },
     };
   }
   switch (face) {
@@ -181,6 +202,12 @@ function probeBody(
         max_output_tokens: PROBE_MAX_TOKENS,
         stream: false,
       };
+    case "systemone":
+      return {
+        model,
+        state: PROBE_PROMPT,
+        questions: { ok: { type: "noul", instructions: "Is this a ping?" } },
+      };
     case "messages":
       // FACE_DIALECT 表保证 messages 面恒为 anthropic 方言，不会走到这；防御性报错
       throw new Error(`face '${face}' has no openai-dialect probe body`);
@@ -192,6 +219,17 @@ function probeBody(
  * （本函数不做任何 URL 拼接）。`model` 缺失（映射表为空）时调用方应拒绝，不到这里。
  * 头/body 按 resolved 端点的方言与面构造 —— 这正是「该面原生协议」的字面含义。
  */
+function probeUrl(ep: ResolvedEndpoint, model: string): string {
+  if (ep.dialect === "gemini") {
+    return ep.face === "embeddings"
+      ? geminiEmbedUrl(ep.endpointUrl, model, false)
+      : geminiGenerateUrl(ep.endpointUrl, model, false);
+  }
+  return ep.endpointUrl;
+}
+
+export type ProbeCategory = "all" | "chat" | "decision" | "embeddings" | "image" | "video";
+
 export function buildProbeSpecs(
   cfg: ProviderConfig,
   model: string,
@@ -201,11 +239,103 @@ export function buildProbeSpecs(
     face: ep.face,
     dialect: ep.dialect,
     label: `${PROBE_FACE_LABELS[ep.face]} (${PROBE_DIALECT_LABELS[ep.dialect]})`,
-    // 解析层产物 = 生产出站会打的 URL（同源性在 endpoints.ts 内部成立）
-    url: ep.endpointUrl,
+    // 解析层产物 = 生产出站会打的 URL（gemini URL 依赖模型名，复用同一路径函数）
+    url: probeUrl(ep, model),
     headers: buildUpstreamHeaders(probeHeaders(ep.dialect, cfg.apiKey), cfg),
     body: applyHttpBody(probeBody(ep.dialect, ep.face, model), cfg),
   }));
+}
+
+/**
+ * 构造专项模型探测（手动触发：决策模型 / Embeddings / 图像生成 / 视频生成）。
+ * 复用 buildUpstreamHeaders / applyHttpBody 保真，不污染既有自动逐面探测契约。
+ */
+export function buildSpecializedProbeSpec(
+  cfg: ProviderConfig,
+  model: string,
+  category: Exclude<ProbeCategory, "all" | "chat">,
+  resolved: readonly ResolvedEndpoint[],
+): ProbeSpec {
+  const base = cfg.baseUrl.replace(/\/+$/, "");
+  const isGemini = cfg.type === "gemini";
+
+  if (category === "decision") {
+    const existing = resolved.find((ep) => ep.face === "systemone");
+    return {
+      face: "systemone",
+      dialect: "openai",
+      label: "Decision Model (System One / Jev)",
+      url: existing ? existing.endpointUrl : `${base}/systemone`,
+      headers: buildUpstreamHeaders(probeHeaders("openai", cfg.apiKey), cfg),
+      body: applyHttpBody(
+        {
+          model,
+          state: PROBE_PROMPT,
+          questions: { ok: { type: "noul", instructions: "Is this a ping?" } },
+        },
+        cfg,
+      ),
+    };
+  }
+
+  if (category === "embeddings") {
+    const existing = resolved.find((ep) => ep.face === "embeddings");
+    const dialect: EndpointDialect = isGemini ? "gemini" : "openai";
+    return {
+      face: "embeddings",
+      dialect,
+      label: isGemini ? "Embeddings (Gemini)" : "Embeddings (OpenAI)",
+      url: isGemini
+        ? geminiEmbedUrl(base, model, false)
+        : existing
+          ? existing.endpointUrl
+          : `${base}/embeddings`,
+      headers: buildUpstreamHeaders(probeHeaders(dialect, cfg.apiKey), cfg),
+      body: applyHttpBody(
+        isGemini
+          ? { model: `models/${model}`, content: { parts: [{ text: PROBE_PROMPT }] } }
+          : { model, input: PROBE_PROMPT },
+        cfg,
+      ),
+    };
+  }
+
+  if (category === "image") {
+    const dialect: EndpointDialect = isGemini ? "gemini" : "openai";
+    return {
+      face: "chat",
+      dialect,
+      label: isGemini ? "Image Generation (Gemini)" : "Image Generation (OpenAI)",
+      url: isGemini
+        ? `${base}/models/${encodeURIComponent(model)}:predict`
+        : `${base}/images/generations`,
+      headers: buildUpstreamHeaders(probeHeaders(dialect, cfg.apiKey), cfg),
+      body: applyHttpBody(
+        isGemini
+          ? { instances: [{ prompt: "a red dot" }], parameters: { sampleCount: 1 } }
+          : { model, prompt: "a red dot", n: 1, size: "256x256" },
+        cfg,
+      ),
+    };
+  }
+
+  // category === "video"
+  const dialect: EndpointDialect = isGemini ? "gemini" : "openai";
+  return {
+    face: "chat",
+    dialect,
+    label: isGemini ? "Video Generation (Gemini)" : "Video Generation (OpenAI)",
+    url: isGemini
+      ? `${base}/models/${encodeURIComponent(model)}:predictLongRunning`
+      : `${base}/videos`,
+    headers: buildUpstreamHeaders(probeHeaders(dialect, cfg.apiKey), cfg),
+    body: applyHttpBody(
+      isGemini
+        ? { instances: [{ prompt: "a red dot" }] }
+        : { model, prompt: "a red dot", seconds: "4" },
+      cfg,
+    ),
+  };
 }
 
 /** 非 2xx 响应体 → 可读摘要（OpenAI / Anthropic 风格 `{error:{message}}` 优先，截断防超长）。 */

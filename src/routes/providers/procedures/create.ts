@@ -35,6 +35,8 @@ export function createProviderRoute(app: Hono<AppEnv>): void {
         models: JSON.stringify(body.models),
         enabled: body.enabled,
         weight: body.weight,
+        priority: body.priority,
+        routeGroup: body.routeGroup,
         httpOptionsEnc,
         thinkingMode: body.thinkingMode ?? null,
         reasoningRoundtrip: body.reasoningRoundtrip ?? false,
