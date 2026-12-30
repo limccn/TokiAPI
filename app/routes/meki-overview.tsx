@@ -4,7 +4,7 @@ import { KeyRound, Plus } from "lucide-react";
 import { Link } from "react-router";
 import { useApiConfig } from "@/hooks/use-api-config";
 import { PageContainer } from "@/components/layout/page-container";
-import { PageHeader } from "@/components/layout/page-header";
+import { WorkbenchHeader } from "@/components/layout/workbench-header";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, PageLoading } from "@/components/ui/states";
 import { ConsoleTabs } from "@/modules/tokimeki/components/console-tabs";
@@ -47,22 +47,26 @@ export default function MekiOverviewPage() {
 
   if (config.isLoading) {
     return (
-      <PageContainer>
-        <PageHeader title="Tokimeki" description="Your Tokimeki namespace, sessions and tokens." />
-        <PageLoading />
-      </PageContainer>
+      <div className="flex min-h-screen flex-col">
+        <WorkbenchHeader title="Tokimeki" />
+        <PageContainer>
+          <PageLoading />
+        </PageContainer>
+      </div>
     );
   }
 
   if (!enabled) {
     return (
-      <PageContainer>
-        <PageHeader title="Tokimeki" description="Your Tokimeki namespace, sessions and tokens." />
-        <EmptyState
-          title="Tokimeki is not configured"
-          description="Set TOKIMEKI_JWT_PRIVATE_JWK and TOKIMEKI_RELAY_URL to enable the console."
-        />
-      </PageContainer>
+      <div className="flex min-h-screen flex-col">
+        <WorkbenchHeader title="Tokimeki" />
+        <PageContainer>
+          <EmptyState
+            title="Tokimeki is not configured"
+            description="Set TOKIMEKI_JWT_PRIVATE_JWK and TOKIMEKI_RELAY_URL to enable the console."
+          />
+        </PageContainer>
+      </div>
     );
   }
 
@@ -73,21 +77,21 @@ export default function MekiOverviewPage() {
   const error = invitesQuery.isError || tokensQuery.isError;
 
   return (
-    <PageContainer>
-      <PageHeader
+    <div className="flex min-h-screen flex-col">
+      <WorkbenchHeader
         title="Tokimeki"
-        description="Your Tokimeki namespace, sessions and tokens."
         actions={
           <>
             <Button
               variant="outline"
+              size="sm"
               onClick={() => setNewSessionOpen(true)}
               disabled={relayUrl.length === 0}
             >
               <Plus aria-hidden="true" />
               New session
             </Button>
-            <Button onClick={() => setCreateTokenOpen(true)}>
+            <Button size="sm" onClick={() => setCreateTokenOpen(true)}>
               <KeyRound aria-hidden="true" />
               Create token
             </Button>
@@ -95,6 +99,7 @@ export default function MekiOverviewPage() {
         }
       />
       <ConsoleTabs />
+      <PageContainer>
 
       {relayUrl.length === 0 ? (
         <p className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
@@ -220,6 +225,7 @@ export default function MekiOverviewPage() {
           onClose={() => setRevokeTarget(null)}
         />
       )}
-    </PageContainer>
+      </PageContainer>
+    </div>
   );
 }

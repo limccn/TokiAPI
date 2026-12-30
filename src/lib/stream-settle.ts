@@ -8,6 +8,7 @@ import type { Logger } from "./logger";
 import type { TokenUsage } from "../providers/types";
 import { parseOpenAiUsage } from "../providers/openai";
 import { normalizeAnthropicInputTokens } from "../providers/anthropic";
+import { parseGeminiUsage } from "../providers/gemini";
 import {
   pipeSseStream,
   type SseEvent,
@@ -28,6 +29,23 @@ export interface StreamUsageDetector {
 /** OpenAI 形态：事件 data 携带顶层 `usage`（透传路径尾包 / anthropic 合成 chunk；含 cached_tokens）。 */
 export function createOpenAiUsageDetector(): StreamUsageDetector {
   return { feed: (event) => parseOpenAiUsage(event.data) };
+}
+
+/** Gemini 原生 SSE 形态：逐帧读取最新 `usageMetadata`（含 thoughtsTokenCount 与 cachedContentTokenCount）。 */
+export function createGeminiUsageDetector(): StreamUsageDetector {
+  let latest: TokenUsage | null = null;
+  return {
+    feed(event: SseEvent): TokenUsage | null {
+      const parsed = parseGeminiUsage(event.data);
+      if (parsed !== null) {
+        latest = parsed;
+      }
+      return latest;
+    },
+    snapshot(): TokenUsage | null {
+      return latest;
+    },
+  };
 }
 
 /**

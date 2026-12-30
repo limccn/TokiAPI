@@ -56,7 +56,7 @@ const LANDSCAPE_KEYPAD: readonly KeypadItem[] = [
 
 // Single unified keycap surface for every key across Keys, Agent, and Slash layers.
 const KEYCAP_BASE =
-  "flex h-11 min-w-0 touch-manipulation select-none items-center justify-center rounded-lg border text-[13px] font-medium transition-all active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  "flex h-11 min-w-0 touch-manipulation select-none items-center justify-center rounded-lg border text-sm font-medium transition-all active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 const KEYCAP_IDLE =
   "border-border/80 bg-card text-foreground shadow-[inset_0_-1px_0_rgba(0,0,0,0.35)] hover:border-border hover:bg-muted/80 active:bg-muted";
 const KEYCAP_ACTIVE =

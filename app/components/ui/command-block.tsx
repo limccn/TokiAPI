@@ -61,7 +61,7 @@ export function Chip({
   return (
     <span
       className={cn(
-        "rounded-full border bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground",
+        "rounded-full border bg-muted/40 px-2 py-0.5 text-xs text-muted-foreground",
         className,
       )}
     >

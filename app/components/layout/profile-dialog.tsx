@@ -51,7 +51,6 @@ export function ProfileDialog({ open, onOpenChange }: ProfileDialogProps) {
       open={open}
       onOpenChange={onOpenChange}
       title="Profile"
-      description="Your account details."
     >
       {/* 只在打开时挂载内容：关闭态不发起 /api/me/profile 请求，重开即拿最新数据 */}
       {open ? <ProfileContent onClose={() => onOpenChange(false)} /> : null}

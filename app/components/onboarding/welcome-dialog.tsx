@@ -10,6 +10,7 @@
 // 三条关闭路径（主按钮 Create API key / 次按钮 Later / Esc·遮罩·X → onOpenChange(false)）
 // **都**写服务端已读标记（AC3）。标记写入失败也照样关闭（R6）：重复提示一次远好于把用户卡住。
 import { useState } from "react";
+import { Wallet } from "lucide-react";
 import { useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -21,7 +22,6 @@ export function WelcomeDialog() {
   const navigate = useNavigate();
   const { data, isPending, isError } = useOnboarding();
   const markSeen = useMarkWelcomeSeen();
-  // 乐观关闭：本地置位后即便标记请求失败也不再展示（R6）
   const [dismissed, setDismissed] = useState(false);
 
   if (dismissed || isPending || isError) {
@@ -34,13 +34,9 @@ export function WelcomeDialog() {
   }
   const bonusAmount = welcome.bonusAmount;
   if (bonusAmount === null) {
-    // pending=true 时金额恒非空（服务端契约）；防御性兜底：宁可少弹，不展示 $0.00 误导用户
     return null;
   }
-  // 提前格式化：金额文案在渲染前定型，不依赖属性收窄在回调里的存活
-  const description = `We've added ${formatUsd(bonusAmount)} to your account. Create an API key to start making requests.`;
 
-  /** 关闭 + 标记已读（fire-and-forget：失败静默，仅影响下次登录是否再弹）。 */
   const close = () => {
     setDismissed(true);
     markSeen.mutate();
@@ -54,14 +50,14 @@ export function WelcomeDialog() {
           close();
         }
       }}
-      title="Welcome — your credit is ready"
-      description={description}
+      title="Welcome to TokiAPI"
       footer={
         <>
-          <Button variant="outline" onClick={close}>
+          <Button variant="outline" size="sm" onClick={close}>
             Later
           </Button>
           <Button
+            size="sm"
             onClick={() => {
               close();
               navigate("/keys");
@@ -71,6 +67,21 @@ export function WelcomeDialog() {
           </Button>
         </>
       }
-    />
+    >
+      <div className="flex items-center justify-between rounded-md border border-border bg-background px-4 py-3">
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Wallet className="size-3.5 text-primary" aria-hidden="true" />
+            <span>Starter credit</span>
+          </div>
+          <p className="text-2xl font-semibold tracking-tight tabular-nums text-foreground">
+            {formatUsd(bonusAmount)}
+          </p>
+        </div>
+        <span className="rounded-full border border-success/20 bg-success/12 px-2.5 py-0.5 text-xs font-medium text-success">
+          Ready
+        </span>
+      </div>
+    </Dialog>
   );
 }

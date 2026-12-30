@@ -4,7 +4,7 @@ import { KeyRound } from "lucide-react";
 import { useApiConfig } from "@/hooks/use-api-config";
 import { useClampedPagination } from "@/hooks/use-clamped-pagination";
 import { PageContainer } from "@/components/layout/page-container";
-import { PageHeader } from "@/components/layout/page-header";
+import { WorkbenchHeader } from "@/components/layout/workbench-header";
 import { Button } from "@/components/ui/button";
 import { MiniSegment } from "@/components/ui/mini-segment";
 import { EmptyState, ErrorState, PageLoading } from "@/components/ui/states";
@@ -45,40 +45,44 @@ export default function MekiTokensPage() {
 
   if (config.isLoading) {
     return (
-      <PageContainer>
-        <PageHeader title="Tokens" />
-        <PageLoading />
-      </PageContainer>
+      <div className="flex min-h-screen flex-col">
+        <WorkbenchHeader title="Tokens" />
+        <PageContainer>
+          <PageLoading />
+        </PageContainer>
+      </div>
     );
   }
 
   if (!enabled) {
     return (
-      <PageContainer>
-        <PageHeader title="Tokens" />
-        <EmptyState
-          title="Tokimeki is not configured"
-          description="Set TOKIMEKI_JWT_PRIVATE_JWK to enable token issuing. The relay consumes the public key from /api/tokimeki/jwks.json."
-        />
-      </PageContainer>
+      <div className="flex min-h-screen flex-col">
+        <WorkbenchHeader title="Tokens" />
+        <PageContainer>
+          <EmptyState
+            title="Tokimeki is not configured"
+            description="Set TOKIMEKI_JWT_PRIVATE_JWK to enable token issuing. The relay consumes the public key from /api/tokimeki/jwks.json."
+          />
+        </PageContainer>
+      </div>
     );
   }
 
   const namespace = namespaceQuery.data?.namespace;
 
   return (
-    <PageContainer>
-      <PageHeader
+    <div className="flex min-h-screen flex-col">
+      <WorkbenchHeader
         title="Tokens"
-        description="Long-lived Host JWTs for the tokimeki relay (ES256)."
         actions={
-          <Button onClick={() => setCreateOpen(true)}>
+          <Button size="sm" onClick={() => setCreateOpen(true)}>
             <KeyRound aria-hidden="true" />
             Create token
           </Button>
         }
       />
       <ConsoleTabs />
+      <PageContainer>
 
       {relayUrl.length === 0 ? (
         <p className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
@@ -135,12 +139,6 @@ export default function MekiTokensPage() {
             label="Tokens pagination"
             onPageChange={setPage}
           />
-          <p className="mt-3 text-xs text-muted-foreground">
-            {filteredTokens.length === items.length
-              ? `${items.length} total.`
-              : `${filteredTokens.length} of ${items.length} tokens shown.`}{" "}
-            Tokens cannot be revoked — expiry or key rotation is the only way to invalidate one.
-          </p>
         </>
       ) : null}
 
@@ -159,6 +157,7 @@ export default function MekiTokensPage() {
         }}
       />
       <PlaintextDialog result={created} onClose={() => setCreated(null)} />
-    </PageContainer>
+      </PageContainer>
+    </div>
   );
 }

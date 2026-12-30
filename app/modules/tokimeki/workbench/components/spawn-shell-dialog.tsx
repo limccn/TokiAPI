@@ -75,7 +75,7 @@ export function SpawnShellDialog({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-xl border border-border bg-card shadow-2xl"
+        className="w-full max-w-md rounded-xl border border-border bg-card shadow-sm"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
@@ -98,7 +98,7 @@ export function SpawnShellDialog({
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
           <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background/70 px-3 py-2 text-xs">
             <span className="truncate font-medium text-foreground">{parentSession.label}</span>
-            <span className="shrink-0 font-mono text-[11px] text-primary">
+            <span className="shrink-0 font-mono text-xs text-primary">
               {parentSession.sessionSlug}
             </span>
           </div>
@@ -138,7 +138,7 @@ export function SpawnShellDialog({
                 id="spawn-label"
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
-                placeholder="e.g. zsh · build-watch"
+                placeholder="e.g. zsh / build-watch"
               />
             </div>
             <div className="space-y-1.5">

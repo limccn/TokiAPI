@@ -317,7 +317,7 @@ export default function TokimekiWorkspacePage() {
             aria-hidden="true"
             onClick={() => setMobileDrawerOpen(false)}
           />
-          <div className="relative z-10 h-full w-[300px] max-w-[86vw] shadow-2xl">
+          <div className="relative z-10 h-full w-[300px] max-w-[86vw] shadow-sm">
             <WorkbenchSidebar
               workspaces={store.visibleWorkspaces}
               activeWorkspace={activeWorkspace}
@@ -354,7 +354,7 @@ export default function TokimekiWorkspacePage() {
 
       {/* Main right area */}
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-[hsl(222_47%_7%)] px-2.5 sm:px-3">
+        <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-background px-2.5 sm:px-3">
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
@@ -382,7 +382,7 @@ export default function TokimekiWorkspacePage() {
               {activeWorkspace.name}
             </h1>
 
-            <span className="hidden shrink-0 items-center gap-1 rounded-md border border-border/80 bg-card px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground sm:inline-flex">
+            <span className="hidden shrink-0 items-center gap-1 rounded-md border border-border/80 bg-card px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground sm:inline-flex">
               <span className="size-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
               {liveCount}/{store.workspaceSessions.length}
             </span>
@@ -452,7 +452,7 @@ export default function TokimekiWorkspacePage() {
         </header>
 
         {/* Mobile & tablet quick session strip */}
-        <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border/80 bg-[hsl(222_47%_6%)] px-2.5 py-1.5 lg:hidden">
+        <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border/80 bg-[hsl(222_28%_6%)] px-2.5 py-1.5 lg:hidden">
           {store.workspaceSessions.map((item) => {
             const visibleSlots = visibleSlotsForLayout(activeWorkspace.layout);
             const mounted = visibleSlots.some((s) => activeWorkspace.panes[s] === item.id);
@@ -527,7 +527,7 @@ export default function TokimekiWorkspacePage() {
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-none fixed bottom-4 right-4 z-50 rounded-md border border-border bg-card px-3 py-2 text-xs text-foreground shadow-lg"
+            className="pointer-events-none fixed bottom-4 right-4 z-50 rounded-md border border-border bg-card px-3 py-2 text-xs text-foreground shadow-sm"
           >
             {notice}
           </div>

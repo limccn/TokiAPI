@@ -6,7 +6,7 @@ import { providerPresetArchiveSchema } from "../../providers/presets";
 // 09-28-upstream-custom-type-passthrough D1：type 增第三值 custom（闭集）——
 // 「OpenAI/Anthropic 兼容的其余上游」。custom 行**必须**带 protocols 声明（.refine 拦），
 // 运行时行为由解析真源 src/providers/endpoints.ts 决定，type/preset 不参与运行时分支（AC2）。
-export const providerTypeSchema = z.enum(["openai", "anthropic", "custom"]);
+export const providerTypeSchema = z.enum(["openai", "anthropic", "gemini", "custom"]);
 
 /** models 路由映射：内部模型名 -> 上游模型名（JSON 落库）。 */
 export const modelsMapSchema = z
@@ -17,6 +17,29 @@ export const modelsMapSchema = z
 
 /** 负载均衡权重：多 provider 供同一模型时按比例分配（1-1000，默认 1 均分）。 */
 export const providerWeightSchema = z.number().int().min(1).max(1000);
+
+/** 优先级梯队（Wave 5）：-1000..1000，默认 0；数值越大越优先。 */
+export const providerPrioritySchema = z.number().int().min(-1000).max(1000);
+
+/** 认证模式（Wave 3 Phase 2）：默认 "api_key"。 */
+export const providerAuthModeSchema = z.enum([
+  "api_key",
+  "subscription_key",
+  "copilot_oauth",
+  "oauth_passthrough",
+]);
+
+/** 单渠道多 Key 池（Wave 5 Batch C）：最多 50 个非空密钥。 */
+export const apiKeysPoolSchema = z
+  .array(z.string().min(1).max(1000))
+  .max(50);
+
+/** 路由分组（Wave 5）：默认 "default"。 */
+export const providerRouteGroupSchema = z
+  .string()
+  .min(1)
+  .max(60)
+  .regex(/^[A-Za-z0-9._-]+$/, { message: "Route group must be alphanumeric / ._-" });
 
 /** 思考模式（R2 + H3/H6）：NULL ≡ 不映射（零变更契约，未配置不注入 thinking）；枚举校验拦非法值。 */
 export const thinkingModeSchema = z
@@ -73,6 +96,7 @@ const protocolFaceEntries = {
   embeddings: providerProtocolFaceSchema.optional(),
   messages: providerProtocolFaceSchema.optional(),
   responses: providerProtocolFaceSchema.optional(),
+  systemone: providerProtocolFaceSchema.optional(),
 } satisfies Record<ProviderFace, unknown>;
 
 /** 协议面声明：出现某面 = 声明该上游支持该面（不出现 ⇒ 路由不命中该面）。
@@ -96,8 +120,31 @@ function requireProtocolsForCustom(v: {
   return Object.keys(v.protocols).length > 0;
 }
 
+/** type=gemini 本期不支声明面（声明面的方言按 FACE_DIALECT 固定，无法表达 gemini 方言）。 */
+function rejectProtocolsForGemini(v: {
+  type?: string;
+  protocols?: object | null;
+}): boolean {
+  if (v.type !== "gemini") return true;
+  return v.protocols === null || v.protocols === undefined;
+}
+
+/** 出站 GeoIP / 身份头开关与伪装策略（Wave 2，随 httpOptions 一起落库）。 */
+export const outboundGeoPolicySchema = z
+  .object({
+    mode: z.enum(["strip", "passthrough", "spoof"]),
+    country: z
+      .string()
+      .regex(/^[A-Za-z]{2}$/, { message: "Country must be a 2-letter ISO code" })
+      .optional(),
+    ip: z.string().min(3).max(64).optional(),
+    acceptLanguage: z.string().max(200).optional(),
+    overrideCfHeaders: z.boolean().optional(),
+  })
+  .strict();
+
 /**
- * 高级 HTTP 选项（PRD R2）：覆盖 User-Agent、强制覆盖/新增 Header 与 body 字段。
+ * 高级 HTTP 选项（PRD R2）：覆盖 User-Agent、强制覆盖/新增 Header 与 body 字段，以及出站 GeoIP 策略。
  * headers 值可能含上游认证信息 → DB 中 AES-GCM 加密存储；API 响应值一律掩码。
  */
 export const httpOptionsSchema = z
@@ -105,6 +152,7 @@ export const httpOptionsSchema = z
     userAgent: z.string().max(500).optional(),
     headers: z.record(httpHeaderNameSchema, httpHeaderValueSchema).optional(),
     body: z.record(z.string(), z.unknown()).optional(),
+    geoPolicy: outboundGeoPolicySchema.optional(),
   })
   .strict();
 
@@ -121,6 +169,10 @@ export const createProviderInputSchema = z
     protocols: providerProtocolsSchema.optional(),
     enabled: z.boolean().default(true),
     weight: providerWeightSchema.default(1),
+    priority: providerPrioritySchema.default(0),
+    routeGroup: providerRouteGroupSchema.default("default"),
+    authMode: providerAuthModeSchema.default("api_key"),
+    apiKeysPool: apiKeysPoolSchema.optional(),
     httpOptions: httpOptionsSchema.optional(),
     thinkingMode: thinkingModeSchema.optional(),
     reasoningRoundtrip: reasoningRoundtripSchema.optional(),
@@ -128,6 +180,9 @@ export const createProviderInputSchema = z
   })
   .refine(requireProtocolsForCustom, {
     message: "type=custom requires a protocols declaration with at least one face",
+  })
+  .refine(rejectProtocolsForGemini, {
+    message: "type=gemini does not support declared protocols",
   });
 
 
@@ -145,6 +200,11 @@ export const updateProviderInputSchema = z
     protocols: providerProtocolsSchema.nullable().optional(),
     enabled: z.boolean().optional(),
     weight: providerWeightSchema.optional(),
+    priority: providerPrioritySchema.optional(),
+    routeGroup: providerRouteGroupSchema.optional(),
+    authMode: providerAuthModeSchema.optional(),
+    // 显式传 null 或 [] = 清空多 Key 池（回退单 apiKey）；省略 = 不改动
+    apiKeysPool: apiKeysPoolSchema.nullable().optional(),
     // 更新时整体替换（省略保持原密文，与 apiKey 语义一致）
     httpOptions: httpOptionsSchema.optional(),
     // 显式传 null = 重置为不映射（H3；省略 = 不改动）
@@ -159,6 +219,9 @@ export const updateProviderInputSchema = z
   })
   .refine(requireProtocolsForCustom, {
     message: "type=custom requires a protocols declaration with at least one face",
+  })
+  .refine(rejectProtocolsForGemini, {
+    message: "type=gemini does not support declared protocols",
   });
 
 export const providerIdParamSchema = z.object({
@@ -172,19 +235,25 @@ export const httpOptionsResponseSchema = z.object({
   userAgent: z.string().optional(),
   headers: z.record(z.string(), z.string()),
   body: z.record(z.string(), z.unknown()),
+  geoPolicy: outboundGeoPolicySchema.optional(),
 });
 
 export const providerResponseSchema = z.object({
   id: z.number().int(),
   name: z.string(),
   // 09-28 custom：与输入枚举同步（响应侧仅类型层面；实际响应由 toProviderResponse 构造，本批次未动）
-  type: z.enum(["openai", "anthropic", "custom"]),
+  type: z.enum(["openai", "anthropic", "gemini", "custom"]),
   baseUrl: z.string(),
   // 如 `sk-mock-ope****`；明文永不下发。**空串 = 该行未配置上游密钥**（不是 `"****"`）——
   // 前端据此渲染「未配置」标记而不是看起来像掩码的星号（R-A15/A16）
   apiKeyMasked: z.string(),
   models: z.record(z.string(), z.string()),
   weight: z.number().int().min(1).max(1000),
+  priority: z.number().int().min(-1000).max(1000),
+  routeGroup: z.string(),
+  authMode: providerAuthModeSchema,
+  /** 多 Key 池数量（仅返回计数，明文永不下发）。 */
+  apiKeysPoolCount: z.number().int().min(0),
   enabled: z.boolean(),
   // 思考模式（R2）：null ≡ auto（adaptive 线优先）
   thinkingMode: z.enum(["adaptive", "budget", "off"]).nullable(),
@@ -254,11 +323,12 @@ export const PROBE_FACES = [
   "embeddings",
   "messages",
   "responses",
+  "systemone",
 ] as const satisfies readonly ProviderFace[];
 
 export const probeFaceSchema = z.enum(PROBE_FACES);
 
-export const probeDialectSchema = z.enum(["openai", "anthropic"]);
+export const probeDialectSchema = z.enum(["openai", "anthropic", "gemini"]);
 
 export const providerProbeResultSchema = z.object({
   /** 探测的面（解析层 resolved 端点的 face；一行一面，行序 = 面白名单序）。 */
@@ -276,6 +346,33 @@ export const providerProbeResultSchema = z.object({
   totalMs: z.number().int(),
   error: z.string().nullable(),
 });
+
+export const testProviderInputSchema = z
+  .object({
+    model: z.string().min(1).max(200).optional(),
+    category: z.enum(["all", "chat", "decision", "embeddings", "image", "video"]).optional(),
+  })
+  .strict();
+
+export const providerCreditsOutputSchema = z.discriminatedUnion("supported", [
+  z.object({
+    success: z.literal(true),
+    supported: z.literal(false),
+    reason: z.string(),
+  }),
+  z.object({
+    success: z.literal(true),
+    supported: z.literal(true),
+    vendor: z.string(),
+    ok: z.boolean(),
+    currency: z.string().optional(),
+    balance: z.number().nullable().optional(),
+    totalCredits: z.number().optional(),
+    totalUsage: z.number().optional(),
+    details: z.string().optional(),
+    error: z.string().optional(),
+  }),
+]);
 
 export const testProviderOutputSchema = z.object({
   success: z.literal(true),
@@ -350,6 +447,7 @@ export const declareEndpointOutputSchema = z.object({
 export type ProviderType = z.infer<typeof providerTypeSchema>;
 export type ProviderProtocols = z.infer<typeof providerProtocolsSchema>;
 export type ProviderPresetArchive = z.infer<typeof providerPresetArchiveSchema>;
+export type ProviderAuthMode = z.infer<typeof providerAuthModeSchema>;
 export type ThinkingMode = z.infer<typeof thinkingModeSchema>;
 export type CreateProviderInput = z.infer<typeof createProviderInputSchema>;
 export type UpdateProviderInput = z.infer<typeof updateProviderInputSchema>;
@@ -358,7 +456,9 @@ export type ListProviderPresetsOutput = z.infer<typeof listProviderPresetsOutput
 export type ProbeFace = z.infer<typeof probeFaceSchema>;
 export type ProbeDialect = z.infer<typeof probeDialectSchema>;
 export type ProviderProbeResult = z.infer<typeof providerProbeResultSchema>;
+export type TestProviderInput = z.infer<typeof testProviderInputSchema>;
 export type TestProviderOutput = z.infer<typeof testProviderOutputSchema>;
+export type ProviderCreditsOutput = z.infer<typeof providerCreditsOutputSchema>;
 export type DeclareEndpointInput = z.infer<typeof declareEndpointInputSchema>;
 export type DeclareEndpointOutput = z.infer<typeof declareEndpointOutputSchema>;
 export type ProviderPingResult = z.infer<typeof providerPingResultSchema>;

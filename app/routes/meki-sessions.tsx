@@ -4,7 +4,7 @@ import { Plus } from "lucide-react";
 import { useApiConfig } from "@/hooks/use-api-config";
 import { useClampedPagination } from "@/hooks/use-clamped-pagination";
 import { PageContainer } from "@/components/layout/page-container";
-import { PageHeader } from "@/components/layout/page-header";
+import { WorkbenchHeader } from "@/components/layout/workbench-header";
 import { Button } from "@/components/ui/button";
 import { MiniSegment } from "@/components/ui/mini-segment";
 import { EmptyState, ErrorState, PageLoading } from "@/components/ui/states";
@@ -50,34 +50,38 @@ export default function MekiSessionsPage() {
 
   if (config.isLoading) {
     return (
-      <PageContainer>
-        <PageHeader title="Sessions" />
-        <PageLoading />
-      </PageContainer>
+      <div className="flex min-h-screen flex-col">
+        <WorkbenchHeader title="Sessions" />
+        <PageContainer>
+          <PageLoading />
+        </PageContainer>
+      </div>
     );
   }
 
   if (!enabled) {
     return (
-      <PageContainer>
-        <PageHeader title="Sessions" />
-        <EmptyState
-          title="Tokimeki is not configured"
-          description="Set TOKIMEKI_JWT_PRIVATE_JWK and TOKIMEKI_RELAY_URL to enable share links."
-        />
-      </PageContainer>
+      <div className="flex min-h-screen flex-col">
+        <WorkbenchHeader title="Sessions" />
+        <PageContainer>
+          <EmptyState
+            title="Tokimeki is not configured"
+            description="Set TOKIMEKI_JWT_PRIVATE_JWK and TOKIMEKI_RELAY_URL to enable share links."
+          />
+        </PageContainer>
+      </div>
     );
   }
 
   const namespace = namespaceQuery.data?.namespace;
 
   return (
-    <PageContainer>
-      <PageHeader
+    <div className="flex min-h-screen flex-col">
+      <WorkbenchHeader
         title="Sessions"
-        description="Create one-time viewer or listener links. The link works once the host starts."
         actions={
           <Button
+            size="sm"
             onClick={() => setNewSessionOpen(true)}
             disabled={relayUrl.length === 0}
           >
@@ -87,6 +91,7 @@ export default function MekiSessionsPage() {
         }
       />
       <ConsoleTabs />
+      <PageContainer>
 
       {relayUrl.length === 0 ? (
         <p className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
@@ -149,10 +154,6 @@ export default function MekiSessionsPage() {
             label="Sessions pagination"
             onPageChange={setPage}
           />
-          <p className="mt-3 text-xs text-muted-foreground">
-            Codes are stored as hashes. Use Share on a row to create another link; old URLs
-            cannot be recovered.
-          </p>
         </>
       ) : null}
 
@@ -191,6 +192,7 @@ export default function MekiSessionsPage() {
           onClose={() => setRevokeTarget(null)}
         />
       )}
-    </PageContainer>
+      </PageContainer>
+    </div>
   );
 }

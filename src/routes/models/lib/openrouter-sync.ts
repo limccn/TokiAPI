@@ -23,6 +23,8 @@
 const VENDOR_PREFIX: Readonly<Record<string, string>> = {
   claude: "anthropic",
   gpt: "openai",
+  gemini: "google",
+  imagen: "google",
   deepseek: "deepseek",
   qwen: "qwen",
   glm: "z-ai",
@@ -30,6 +32,8 @@ const VENDOR_PREFIX: Readonly<Record<string, string>> = {
   hy: "tencent",
   kimi: "moonshotai",
   minimax: "minimax",
+  flux: "black-forest-labs",
+  jev: "typesafe",
 };
 
 /**

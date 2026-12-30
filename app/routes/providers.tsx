@@ -8,25 +8,24 @@
 //   Add provider      → **不拆**（裁决 D13）：新建只有一个入口，不存在「只想改一个字段」的场景。
 // 表单规则与文本互转已移入 modules/providers/form.ts（三处入口共用一份，避免漂移）。
 import { useState } from "react";
+import { Link, useNavigate } from "react-router";
 import { Pencil, Plus, Search, SlidersHorizontal, Trash2, Zap } from "lucide-react";
 import { useProviders } from "@/modules/providers/hooks/use-providers";
 import { useUpdateProvider } from "@/modules/providers/hooks/use-update-provider";
 import { useDeleteProvider } from "@/modules/providers/hooks/use-delete-provider";
+import { useResetCircuit } from "@/modules/providers/hooks/use-reset-circuit";
 import { hasHttpOptions } from "@/modules/providers/form";
 import type { ProviderResponse } from "@/modules/providers/types";
-import { ProviderCreateDialog } from "@/modules/providers/components/provider-create-dialog";
-import { ProviderBasicsDialog } from "@/modules/providers/components/provider-basics-dialog";
-import { ProviderAdvancedDialog } from "@/modules/providers/components/provider-advanced-dialog";
-import { ProviderTestDialog } from "@/modules/providers/components/provider-test-dialog";
 import { ApiKeyMask } from "@/modules/providers/components/api-key-mask";
-import { formatDateTime, formatNumber } from "@/lib/format";
+import { VendorIcon } from "@/modules/providers/components/vendor-icon";
+import { formatDateTime } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
-import { PageHeader } from "@/components/layout/page-header";
+import { HeaderPill, WorkbenchHeader } from "@/components/layout/workbench-header";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { ErrorState, EmptyState } from "@/components/ui/states";
 import {
@@ -43,21 +42,17 @@ import {
  * 而那会让两个弹窗的字段一起写库、并且 DOM 里出现两个 `id="dialog-title"`
  * （Dialog 原语的 aria-labelledby 指向固定 id）。联合类型让这种状态根本无法构造。
  */
-type DialogState =
-  | { kind: "none" }
-  | { kind: "create" }
-  | { kind: "basics"; provider: ProviderResponse }
-  | { kind: "advanced"; provider: ProviderResponse }
-  | { kind: "test"; provider: ProviderResponse }
-  | { kind: "delete"; provider: ProviderResponse };
+type DialogState = { kind: "none" } | { kind: "delete"; provider: ProviderResponse };
 
 /** 每页条数（批次 L，2026-09-21 用户裁决「下方列表做好分页，每页显示 20 条」）。 */
 const PAGE_SIZE = 20;
 
 export default function ProvidersPage() {
+  const navigate = useNavigate();
   const providersQuery = useProviders();
   const updateProvider = useUpdateProvider();
   const deleteProvider = useDeleteProvider();
+  const resetCircuit = useResetCircuit();
 
   const [dialog, setDialog] = useState<DialogState>({ kind: "none" });
   const closeDialog = () => setDialog({ kind: "none" });
@@ -69,18 +64,23 @@ export default function ProvidersPage() {
   };
 
   const items = providersQuery.data?.items ?? [];
+  const enabledCount = items.filter((p) => p.enabled).length;
+  const brokenCount = items.filter((p) => p.circuitBroken).length;
 
-  // 前端内存过滤（列表量小；API 无 search 参数）
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "enabled" | "disabled" | "broken">("all");
   const query = search.trim().toLowerCase();
-  const filtered = query
-    ? items.filter(
-        (p) =>
-          p.name.toLowerCase().includes(query) ||
-          p.baseUrl.toLowerCase().includes(query) ||
-          p.apiKeyMasked.toLowerCase().includes(query),
-      )
-    : items;
+  const filtered = items.filter((p) => {
+    if (statusFilter === "enabled" && !p.enabled) return false;
+    if (statusFilter === "disabled" && p.enabled) return false;
+    if (statusFilter === "broken" && !p.circuitBroken) return false;
+    if (!query) return true;
+    return (
+      p.name.toLowerCase().includes(query) ||
+      p.baseUrl.toLowerCase().includes(query) ||
+      p.apiKeyMasked.toLowerCase().includes(query)
+    );
+  });
 
   // 分页（批次 L，2026-09-21 用户裁决）：前端内存分页 —— useProviders 一次返回全部
   // （GET /api/providers 无 limit/offset 参数，返回体也不带 total），过滤同样是内存的，
@@ -92,48 +92,83 @@ export default function ProvidersPage() {
   const pageItems = filtered.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE);
 
   return (
-    <PageContainer>
-      <PageHeader
+    <div className="flex min-h-screen flex-col">
+      <WorkbenchHeader
         title="Providers"
-        description="Upstream AI providers and their model mappings (admin)"
+        badge={
+          <HeaderPill>
+            <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
+            {enabledCount}/{items.length}
+          </HeaderPill>
+        }
         actions={
-          <Button onClick={() => setDialog({ kind: "create" })}>
+          <Button size="sm" onClick={() => void navigate("/providers/new")}>
             <Plus aria-hidden="true" />
             Add provider
           </Button>
         }
       />
 
-      <Card className="mb-6">
-        <CardHeader className="flex-row items-center justify-between space-y-0">
-          <div>
-            <CardTitle>Providers</CardTitle>
-            {/* 副标题（批次 L，2026-09-21 用户裁决）：原「Add and manage upstream providers」只是
-                复述标题 + 卡片自带搜索框已表达的「可管理」，删掉，改显合计 `<N> total`
-                （与 billing「Transactions」卡、keys/models 同款）。取 items.length 而非
-                filtered.length：这是**本卡收藏总数**，不随搜索框内容跳动；搜索时的可见条数
-                由页尾的 "Showing X–Y of Z" 负责。 */}
-            <CardDescription>{formatNumber(items.length)} total</CardDescription>
+      {/* Inline filter & search bar */}
+      <div className="border-b border-border bg-card/40 px-4 py-2 md:px-6">
+        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2">
+          <div
+            role="group"
+            aria-label="Filter providers by status"
+            className="inline-flex items-center gap-0.5 rounded-md border border-border bg-card p-0.5"
+          >
+            {(
+              [
+                { id: "all", label: `All (${items.length})` },
+                { id: "enabled", label: `Enabled (${enabledCount})` },
+                { id: "disabled", label: `Disabled (${items.length - enabledCount})` },
+                ...(brokenCount > 0 ? [{ id: "broken" as const, label: `Circuit open (${brokenCount})` }] : []),
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={statusFilter === opt.id}
+                onClick={() => {
+                  setStatusFilter(opt.id);
+                  setPage(0);
+                }}
+                className={`rounded-sm px-2.5 py-1 text-xs font-medium transition-colors ${
+                  statusFilter === opt.id
+                    ? "bg-primary/20 text-primary"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
+
           {items.length > 0 ? (
-            <div className="relative w-40 shrink-0">
+            <div className="relative w-full sm:w-56">
               <Search
-                className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
                 aria-hidden="true"
               />
               <Input
+                id="providers-search"
+                name="providers-search"
                 aria-label="Search providers"
-                className="pl-9"
-                placeholder="Search"
+                className="h-8 pl-8 text-xs"
+                placeholder="Search name, URL, key…"
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value);
-                  setPage(0); // 换了结果集就回第 1 页，否则会停在旧结果的第 N 页上
+                  setPage(0);
                 }}
               />
             </div>
           ) : null}
-        </CardHeader>
+        </div>
+      </div>
+
+      <PageContainer>
+      <Card className="overflow-hidden">
         <CardContent className="p-0">
           {providersQuery.isLoading ? (
             <div className="flex h-40 items-center justify-center text-sm text-muted-foreground">
@@ -169,9 +204,33 @@ export default function ProvidersPage() {
                 <TableBody>
                   {pageItems.map((provider) => (
                     <TableRow key={provider.id}>
-                      <TableCell className="font-medium">{provider.name}</TableCell>
+                      <TableCell className="font-medium">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <VendorIcon
+                            preset={provider.preset}
+                            baseUrl={provider.baseUrl}
+                            type={provider.type}
+                          />
+                          <Link
+                            to={`/providers/${provider.id}`}
+                            className="hover:text-primary hover:underline"
+                          >
+                            {provider.name}
+                          </Link>
+                          {provider.preset ? (
+                            <Badge variant="muted" className="text-xs">
+                              {provider.preset}
+                            </Badge>
+                          ) : null}
+                        </div>
+                      </TableCell>
                       <TableCell className="hidden sm:table-cell">
-                        <Badge variant="outline">{provider.type}</Badge>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <Badge variant="outline">{provider.type}</Badge>
+                          <Badge variant="muted" className="font-mono text-xs">
+                            P{provider.priority} {provider.routeGroup}
+                          </Badge>
+                        </div>
                       </TableCell>
                       <TableCell className="max-w-48 truncate text-muted-foreground" title={provider.baseUrl}>
                         {provider.baseUrl}
@@ -192,9 +251,21 @@ export default function ProvidersPage() {
                             {provider.enabled ? "enabled" : "disabled"}
                           </Badge>
                           {provider.circuitBroken ? (
-                            <Badge variant="destructive" title={`Circuit open since ${provider.circuitReason}`}>
-                              circuit open ({provider.circuitReason})
-                            </Badge>
+                            <div className="flex items-center gap-1">
+                              <Badge variant="destructive" title={`Circuit open since ${provider.circuitReason}`}>
+                                circuit open ({provider.circuitReason})
+                              </Badge>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-6 px-2 text-xs"
+                                disabled={resetCircuit.isPending}
+                                onClick={() => resetCircuit.mutate(provider.id)}
+                              >
+                                Reset
+                              </Button>
+                            </div>
                           ) : null}
                         </div>
                       </TableCell>
@@ -219,7 +290,7 @@ export default function ProvidersPage() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            onClick={() => setDialog({ kind: "basics", provider })}
+                            onClick={() => void navigate(`/providers/${provider.id}`)}
                             aria-label={`Edit basics for ${provider.name}`}
                             title="Edit basics"
                           >
@@ -228,11 +299,8 @@ export default function ProvidersPage() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            onClick={() => setDialog({ kind: "advanced", provider })}
+                            onClick={() => void navigate(`/providers/${provider.id}?tab=advanced`)}
                             aria-label={`Edit advanced options for ${provider.name}`}
-                            // 拆窗后「这条 provider 有没有配高级项」不再靠 Collapsible 自动展开
-                            // 来暴露（那个信号随 Collapsible 一起留在了不拆的 Add 弹窗里），
-                            // 改由 title 提示 —— 不新增视觉语言，但信息不丢。
                             title={
                               hasHttpOptions(provider.httpOptions)
                                 ? "Edit advanced options (HTTP options configured)"
@@ -244,7 +312,7 @@ export default function ProvidersPage() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            onClick={() => setDialog({ kind: "test", provider })}
+                            onClick={() => void navigate(`/providers/${provider.id}?tab=test`)}
                             aria-label={`Test connection for ${provider.name}`}
                             title="Test connection"
                           >
@@ -299,23 +367,6 @@ export default function ProvidersPage() {
         </CardContent>
       </Card>
 
-      <ProviderCreateDialog open={dialog.kind === "create"} onOpenChange={handleOpenChange} />
-      <ProviderBasicsDialog
-        open={dialog.kind === "basics"}
-        onOpenChange={handleOpenChange}
-        provider={dialog.kind === "basics" ? dialog.provider : null}
-      />
-      <ProviderAdvancedDialog
-        open={dialog.kind === "advanced"}
-        onOpenChange={handleOpenChange}
-        provider={dialog.kind === "advanced" ? dialog.provider : null}
-      />
-      <ProviderTestDialog
-        open={dialog.kind === "test"}
-        onOpenChange={handleOpenChange}
-        provider={dialog.kind === "test" ? dialog.provider : null}
-      />
-
       <Dialog
         open={dialog.kind === "delete"}
         onOpenChange={handleOpenChange}
@@ -345,6 +396,7 @@ export default function ProvidersPage() {
           </div>
         </div>
       </Dialog>
-    </PageContainer>
+      </PageContainer>
+    </div>
   );
 }

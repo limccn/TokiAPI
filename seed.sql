@@ -74,6 +74,19 @@ VALUES
   ('kimi-k3',       0.304,  0.304,  0.21,    11.936,  11.936, 16384, unixepoch(), unixepoch()),
   -- minimax
   ('minimax-m3',    0.3,    0.3,    0.06,    1.2,     1.2,     16384, unixepoch(), unixepoch()),
+  -- Google Gemini（官方 Gemini Developer API / OpenRouter 价格；long 档 >128K）
+  ('gemini-2.5-pro',        1.25,   2.5,    0.3125,  10,     15,     65536, unixepoch(), unixepoch()),
+  ('gemini-2.5-flash',      0.15,   0.15,   0.0375,  0.6,    0.6,    65536, unixepoch(), unixepoch()),
+  ('gemini-2.5-flash-lite', 0.075,  0.075,  0.01875, 0.3,    0.3,    65536, unixepoch(), unixepoch()),
+  ('gemini-2.0-flash',      0.1,    0.1,    0.025,   0.4,    0.4,    8192,  unixepoch(), unixepoch()),
+  -- Decision models（TypeSafe AI System One / Jev：纯输入计费，output=0）
+  ('jev-latest',            0.5,    0.5,    0,       0,      0,      NULL,  unixepoch(), unixepoch()),
+  ('jev-fast',              0.15,   0.15,   0,       0,      0,      NULL,  unixepoch(), unixepoch()),
+  -- Image generation models
+  ('gpt-image-1',           5,      5,      1.25,    40,     40,     NULL,  unixepoch(), unixepoch()),
+  ('gpt-image-1-mini',      2,      2,      0.5,     8,      8,      NULL,  unixepoch(), unixepoch()),
+  ('imagen-3.0-generate-002', 0,    0,      0,       30,     30,     NULL,  unixepoch(), unixepoch()),
+  ('flux-1.1-pro',          0,      0,      0,       40,     40,     NULL,  unixepoch(), unixepoch()),
   -- ============ 2026-10-16 白名单新增 17 行（OR 快照主流新 id；与 OPENROUTER_INSERT_ALLOWLIST 逐字一致）============
   -- Anthropic 5.5 系
   ('claude-opus-5.5',    4,   4,   0.2,    20,  20,  16384, unixepoch(), unixepoch()),

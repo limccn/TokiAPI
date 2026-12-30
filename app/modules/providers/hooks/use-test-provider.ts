@@ -1,18 +1,31 @@
 import { useMutation } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
-import type { TestProviderOutput } from "../types";
+import type { TestProviderInput, TestProviderOutput } from "../types";
+
+export type TestProviderArgs =
+  | number
+  | ({ id: number } & TestProviderInput);
 
 /**
- * POST /api/providers/:id/test — 上游协议探测（admin；批次 N）。
- *
- * **刻意不 invalidate `["providers"]`**：该路由无副作用（不写断路器、不计费、不落 request_logs），
- * 探测失败不会改变任何 provider 状态，列表没有任何需要刷新的东西。
- * 反过来，若这里 invalidate，用户会看到列表闪一下 —— 那是「探测把 provider 踢下线了」的错觉，
- * 而事实恰恰相反。
+ * POST /api/providers/:id/test — 上游协议探测（admin；支持指定 model 与 category）。
+ * 刻意不 invalidate `["providers"]`（无副作用）。
  */
 export function useTestProvider() {
   return useMutation({
-    mutationFn: (id: number) =>
-      apiFetch<TestProviderOutput>(`/api/providers/${id}/test`, { method: "POST" }),
+    mutationFn: (args: TestProviderArgs) => {
+      const id = typeof args === "number" ? args : args.id;
+      const body: TestProviderInput | undefined =
+        typeof args === "number"
+          ? undefined
+          : {
+              ...(args.model ? { model: args.model } : {}),
+              ...(args.category ? { category: args.category } : {}),
+            };
+      const hasBody = body !== undefined && Object.keys(body).length > 0;
+      return apiFetch<TestProviderOutput>(`/api/providers/${id}/test`, {
+        method: "POST",
+        ...(hasBody ? { body: JSON.stringify(body) } : {}),
+      });
+    },
   });
 }

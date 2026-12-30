@@ -139,38 +139,36 @@ export function Dialog({
         aria-labelledby="dialog-title"
         tabIndex={-1}
         className={cn(
-          "relative z-10 flex max-h-full w-full max-w-lg flex-col rounded-lg border bg-card p-6 shadow-lg outline-none",
+          "relative z-10 flex max-h-full w-full max-w-lg flex-col overflow-hidden rounded-lg border border-border bg-card shadow-sm outline-none",
           className,
         )}
       >
-        <div className="flex shrink-0 items-start justify-between gap-4">
-          <div className="space-y-1">
-            <h2 id="dialog-title" className="text-lg font-semibold leading-none">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border/60 px-5 py-3.5">
+          <div className="min-w-0 space-y-0.5">
+            <h2 id="dialog-title" className="text-sm font-semibold leading-snug tracking-tight">
               {title}
             </h2>
             {description ? (
-              <p className="text-sm text-muted-foreground">{description}</p>
+              <p className="text-xs text-muted-foreground">{description}</p>
             ) : null}
           </div>
           <Button
             variant="ghost"
             size="icon"
-            className="shrink-0"
+            className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
             onClick={() => onOpenChange(false)}
             aria-label="Close dialog"
           >
-            <X />
+            <X className="size-4" />
           </Button>
         </div>
-        {/* 内容区：min-h-0 + overflow-y-auto 是矮视口兜底的落点（见文件头）。
-            仅在确有 children 时渲染 —— 空的滚动容器在 flex 面板里会连 mt-4 一起占高
-            （块容器下它的上下外边距会与 footer 的 mt-6 折叠，flex 下不会），
-            会让「只用 footer 的弹窗」（如 WelcomeDialog）凭空高 16px。见文件头末节。 */}
         {children ? (
-          <div className="mt-4 min-h-0 overflow-y-auto">{children}</div>
+          <div className="min-h-0 overflow-y-auto px-5 py-4">{children}</div>
         ) : null}
         {footer ? (
-          <div className="mt-6 flex shrink-0 items-center justify-end gap-2">{footer}</div>
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border/60 bg-muted/20 px-5 py-3">
+            {footer}
+          </div>
         ) : null}
       </div>
     </div>,

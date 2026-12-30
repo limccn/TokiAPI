@@ -263,13 +263,14 @@ describe("parseResolvedEndpoints — fail-fast（数据不变式被绕过写入�
 });
 
 describe("FACE_DEFAULT_POLICY — 面默认表（design §2.2 规则 3 的常数）", () => {
-  it("五个面的默认值逐项锁定", () => {
+  it("六个面的默认值逐项锁定", () => {
     expect(FACE_DEFAULT_POLICY).toEqual({
       chat: "verbatim",
       completions: "convert",
       embeddings: "convert",
       messages: "verbatim",
       responses: "convert",
+      systemone: "verbatim",
     });
   });
 

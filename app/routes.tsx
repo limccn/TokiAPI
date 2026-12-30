@@ -71,6 +71,14 @@ export const router = createBrowserRouter([
         path: "providers",
         element: <RequireAdmin>{lazyPage(() => import("@/routes/providers"))}</RequireAdmin>,
       },
+      {
+        path: "providers/new",
+        element: <RequireAdmin>{lazyPage(() => import("@/routes/provider-new"))}</RequireAdmin>,
+      },
+      {
+        path: "providers/:id",
+        element: <RequireAdmin>{lazyPage(() => import("@/routes/provider-detail"))}</RequireAdmin>,
+      },
       // models 刻意**不**包 RequireAdmin（批次 P，D18）：member 只读价格表 —— 页内的
       // Add price / 两个行控制 / Actions 列由 useSession 的角色判断自行收敛。写操作的
       // 真防线在后端 router.ts，不在这一层。

@@ -1,76 +1,86 @@
-// /settings — 系统设置（M6 6.3 + M8，admin）：通过 GET /api/admin/settings 拉取
-// 当前生效的运行时默认配置（真实数据，无伪造）。只读：这些值为代码常量，
-// 无运行时修改端点（PATCH 不做，已知偏差，见 README）。
-import { Info } from "lucide-react";
+// /settings — Grouped Runtime Configuration Inspector (read-only, admin).
+import { Gauge, Gift, Info, Shield } from "lucide-react";
 import { useSettings } from "@/modules/settings/hooks/use-settings";
 import type { RuntimeSettings } from "@/modules/settings/types";
 import { formatUsd } from "@/lib/format";
-import { PageContainer } from "@/components/layout/page-container";
-import { PageHeader } from "@/components/layout/page-header";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { HeaderPill, WorkbenchHeader } from "@/components/layout/workbench-header";
+import { Badge } from "@/components/ui/badge";
 import { ErrorState } from "@/components/ui/states";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 
-interface SettingRow {
+interface SettingEntry {
   key: string;
   value: string;
+  badge?: "success" | "muted";
   description: string;
 }
 
-function toSettingRows(settings: RuntimeSettings): SettingRow[] {
+interface SettingGroup {
+  title: string;
+  icon: typeof Gauge;
+  rows: SettingEntry[];
+}
+
+function buildGroups(settings: RuntimeSettings): SettingGroup[] {
   return [
     {
-      key: "default_cache_ttl",
-      value: `${settings.cacheTtlSeconds}s`,
-      description: "Default response cache TTL when caching is enabled on a key.",
+      title: "Gateway limits",
+      icon: Gauge,
+      rows: [
+        {
+          key: "default_cache_ttl",
+          value: `${settings.cacheTtlSeconds}s`,
+          description: "Default response cache TTL when enabled on a key.",
+        },
+        {
+          key: "rate_limit_window",
+          value: `${settings.rateLimitWindowSeconds}s`,
+          description: "Fixed-window duration for per-key QPS rate limiting.",
+        },
+        {
+          key: "usage_retention_days",
+          value: `${settings.requestLogRetentionDays}d`,
+          description: "Request log retention period before scheduled purge.",
+        },
+      ],
     },
     {
-      key: "rate_limit_window",
-      value: `${settings.rateLimitWindowSeconds}s`,
-      description: "Fixed-window length for the per-key rate limiter.",
+      title: "Onboarding bonuses",
+      icon: Gift,
+      rows: [
+        {
+          key: "signup_bonus_amount",
+          value: formatUsd(settings.signupBonusAmount),
+          description: "Credited after phone verification (0 disables).",
+        },
+        {
+          key: "email_verify_bonus_amount",
+          value: formatUsd(settings.emailVerifyBonusAmount),
+          description: "Credited after email binding and verification.",
+        },
+        {
+          key: "github_bind_bonus_amount",
+          value: formatUsd(settings.githubBindBonusAmount),
+          description: "Credited after linking a GitHub account.",
+        },
+      ],
     },
     {
-      key: "usage_retention_days",
-      value: String(settings.requestLogRetentionDays),
-      description:
-        "Request detail records are retained for this many days before being purged.",
-    },
-    {
-      key: "signup_bonus_amount",
-      value: formatUsd(settings.signupBonusAmount),
-      description:
-        "Bonus credited once a new account verifies a phone number (0 disables the grant).",
-    },
-    {
-      key: "email_verify_bonus_amount",
-      value: formatUsd(settings.emailVerifyBonusAmount),
-      description:
-        "Bonus credited once a user binds and verifies an email address (0 disables the grant).",
-    },
-    {
-      key: "github_bind_bonus_amount",
-      value: formatUsd(settings.githubBindBonusAmount),
-      description:
-        "Bonus credited once a user links a GitHub account after registration (0 disables the grant).",
-    },
-    {
-      key: "email_verification_enabled",
-      value: settings.emailVerificationEnabled ? "enabled" : "disabled",
-      description:
-        "When disabled, verification emails are not sent and the email binding bonus is unreachable.",
-    },
-    {
-      key: "email_account_admin_promotion_enabled",
-      value: settings.emailAccountAdminPromotionEnabled ? "enabled" : "disabled",
-      description:
-        "When disabled, accounts registered with an email credential cannot be promoted to admin on this deployment (accounts that are already admins are unaffected).",
+      title: "Security & auth",
+      icon: Shield,
+      rows: [
+        {
+          key: "email_verification_enabled",
+          value: settings.emailVerificationEnabled ? "enabled" : "disabled",
+          badge: settings.emailVerificationEnabled ? "success" : "muted",
+          description: "Controls outgoing verification emails and email bonus.",
+        },
+        {
+          key: "email_account_admin_promotion_enabled",
+          value: settings.emailAccountAdminPromotionEnabled ? "enabled" : "disabled",
+          badge: settings.emailAccountAdminPromotionEnabled ? "success" : "muted",
+          description: "Allows promoting email-registered accounts to admin.",
+        },
+      ],
     },
   ];
 }
@@ -80,56 +90,66 @@ export default function SettingsPage() {
   const settings = settingsQuery.data?.settings;
 
   return (
-    <PageContainer>
-      <PageHeader title="Settings" description="Gateway configuration (read-only)" />
+    <div className="flex min-h-screen flex-col">
+      <WorkbenchHeader title="Settings" badge={<HeaderPill>Read-only</HeaderPill>} />
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Current defaults</CardTitle>
-          <CardDescription>
-            Values applied by the backend when nothing else is configured.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {settingsQuery.isLoading ? (
-            <div className="py-8 text-center text-sm text-muted-foreground">Loading…</div>
-          ) : settingsQuery.isError ? (
+      <div className="mx-auto w-full max-w-6xl flex-1 space-y-4 px-4 py-5 md:px-6">
+        {settingsQuery.isLoading ? (
+          <div className="rounded-lg border border-border bg-card py-12 text-center text-sm text-muted-foreground">
+            Loading…
+          </div>
+        ) : settingsQuery.isError ? (
+          <div className="rounded-lg border border-border bg-card p-6">
             <ErrorState
               message={settingsQuery.error.message}
               onRetry={() => settingsQuery.refetch()}
             />
-          ) : settings ? (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Setting</TableHead>
-                  <TableHead>Value</TableHead>
-                  <TableHead>Description</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {toSettingRows(settings).map((row) => (
-                  <TableRow key={row.key}>
-                    <TableCell>
-                      <code className="font-mono text-xs">{row.key}</code>
-                    </TableCell>
-                    <TableCell className="font-medium">{row.value}</TableCell>
-                    <TableCell className="text-muted-foreground">{row.description}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          ) : null}
-          <div className="mt-4 flex items-start gap-2 rounded-md border border-muted bg-muted/40 p-3 text-sm text-muted-foreground">
-            <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <p>
-              These values are applied at deploy time (code constants or environment
-              configuration) — there is no runtime update endpoint (PATCH /api/admin/settings
-              is not implemented; see the known deviations in the README).
-            </p>
           </div>
-        </CardContent>
-      </Card>
-    </PageContainer>
+        ) : settings ? (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {buildGroups(settings).map((group) => {
+              const Icon = group.icon;
+              return (
+                <section
+                  key={group.title}
+                  className="overflow-hidden rounded-lg border border-border bg-card"
+                >
+                  <div className="flex items-center gap-2 border-b border-border/60 px-4 py-3">
+                    <Icon className="size-3.5 text-primary" aria-hidden="true" />
+                    <h2 className="text-sm font-semibold tracking-tight">{group.title}</h2>
+                  </div>
+                  <div className="divide-y divide-border">
+                    {group.rows.map((row) => (
+                      <div key={row.key} className="flex items-start justify-between gap-4 px-4 py-3">
+                        <div className="min-w-0 space-y-0.5">
+                          <code className="block truncate font-mono text-xs font-medium text-foreground">
+                            {row.key}
+                          </code>
+                          <p className="text-xs text-muted-foreground">{row.description}</p>
+                        </div>
+                        <div className="shrink-0">
+                          {row.badge ? (
+                            <Badge variant={row.badge}>{row.value}</Badge>
+                          ) : (
+                            <span className="font-mono text-sm font-semibold tabular-nums text-foreground">
+                              {row.value}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        ) : null}
+
+        <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-3 text-xs text-muted-foreground">
+          <Info className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+          <span>Configured at deploy time via Wrangler environment variables.</span>
+        </div>
+      </div>
+    </div>
   );
 }

@@ -8,8 +8,24 @@
 //      表头与表体都从**同一份列数组**渲染（`columns.map` 两处），错位在构造上不可能。
 //   ③ 后端写路由：POST/PATCH/DELETE 由 router.ts 的 adminOnly 拦（顺序敏感，见该文件头）。
 //      故本页即便被改坏，member 也改不动价格表 —— 但按钮不该出现，那是 UX 不是安全。
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Check, Copy, Eye, EyeOff, Gift, Info, Pencil, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  BrainCircuit,
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  Gift,
+  Image,
+  Info,
+  Layers,
+  MessageSquare,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+} from "lucide-react";
 import { z } from "zod";
 import { useSession } from "@/hooks/use-session";
 import { useModels } from "@/modules/models/hooks/use-models";
@@ -19,24 +35,30 @@ import { useDeleteModel } from "@/modules/models/hooks/use-delete-model";
 import { useSyncOpenrouter } from "@/modules/models/hooks/use-sync-openrouter";
 import {
   MODEL_CAP_OPTIONS,
+  MODEL_KIND_META,
+  MODEL_VENDOR_META,
+  inferModelType,
+  inferModelVendor,
   isUnofferedCap,
   modelBadges,
   modelTableColumns,
   snapToTier,
+  type ModelKind,
   type ModelTableColumnKey,
+  type ModelVendorId,
 } from "@/modules/models/display";
 import type { ModelResponse } from "@/modules/models/types";
 import { copyToClipboard } from "@/lib/clipboard";
 import { formatDateTime, formatNumber, formatUsd } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
-import { PageHeader } from "@/components/layout/page-header";
+import { HeaderPill, WorkbenchHeader } from "@/components/layout/workbench-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { ErrorState, EmptyState } from "@/components/ui/states";
 import {
   Table,
@@ -165,6 +187,49 @@ interface ModelFormDialogProps {
   editing?: ModelResponse;
 }
 
+const QUICK_MODEL_PRESETS = [
+  {
+    label: "Gemini 2.5 Pro",
+    model: "gemini-2.5-pro",
+    inShort: "1.25",
+    inLong: "2.5",
+    inCached: "0.3125",
+    outShort: "10",
+    outLong: "15",
+    cap: "65536",
+  },
+  {
+    label: "Gemini 2.5 Flash",
+    model: "gemini-2.5-flash",
+    inShort: "0.15",
+    inLong: "0.15",
+    inCached: "0.0375",
+    outShort: "0.6",
+    outLong: "0.6",
+    cap: "65536",
+  },
+  {
+    label: "Jev Decision",
+    model: "jev-latest",
+    inShort: "0.5",
+    inLong: "0.5",
+    inCached: "0",
+    outShort: "0",
+    outLong: "0",
+    cap: "",
+  },
+  {
+    label: "GPT Image 1",
+    model: "gpt-image-1",
+    inShort: "5",
+    inLong: "5",
+    inCached: "1.25",
+    outShort: "40",
+    outLong: "40",
+    cap: "",
+  },
+] as const;
+
 function ModelFormDialog({ open, onOpenChange, editing }: ModelFormDialogProps) {
   const createModel = useCreateModel();
   const updateModel = useUpdateModel();
@@ -247,26 +312,49 @@ function ModelFormDialog({ open, onOpenChange, editing }: ModelFormDialogProps) 
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title={editing ? `Edit prices — ${editing.model}` : "Add model price"}
-      description="Prices are in USD per 1,000,000 tokens; 0 means free. Uncached input over 128K tokens bills the long tier (input + output); cached input bills at the cached rate."
+      title={editing ? `Edit — ${editing.model}` : "Add model"}
+      description="USD / 1M tokens. > 128K input uses long tier; 0 = free."
     >
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         {mutationError ? (
-          <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
             {mutationError}
           </p>
         ) : null}
         {editing ? null : (
-          <div className="space-y-2">
-            <Label htmlFor="model-name">Model name</Label>
-            <Input
-              id="model-name"
-              placeholder="gpt-5.6-sol"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              aria-invalid={errors.model !== undefined}
-            />
-            {errors.model ? <p className="text-xs text-destructive">{errors.model}</p> : null}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-muted-foreground">Templates:</span>
+              {QUICK_MODEL_PRESETS.map((preset) => (
+                <button
+                  key={preset.model}
+                  type="button"
+                  onClick={() => {
+                    setModel(preset.model);
+                    setInputPriceShort(preset.inShort);
+                    setInputPriceLong(preset.inLong);
+                    setInputPriceCached(preset.inCached);
+                    setOutputPriceShort(preset.outShort);
+                    setOutputPriceLong(preset.outLong);
+                    setMaxOutputTokens(preset.cap);
+                  }}
+                  className="rounded-sm border border-border bg-background px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="model-name" className="text-xs">Model ID</Label>
+              <Input
+                id="model-name"
+                placeholder="gemini-2.5-pro or google/gemini-2.5-pro"
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                aria-invalid={errors.model !== undefined}
+              />
+              {errors.model ? <p className="text-xs text-destructive">{errors.model}</p> : null}
+            </div>
           </div>
         )}
         <div className="space-y-2">
@@ -434,25 +522,77 @@ export default function ModelsPage() {
   // 哪个行正在发请求（行内禁用）：只关这一行的按钮，不把整表冻住
   const pendingRowId = updateModel.isPending ? updateModel.variables?.id : undefined;
 
-  // 前端内存过滤（列表量小；API 无 search 参数）
   const [search, setSearch] = useState("");
+  const [vendorFilter, setVendorFilter] = useState<"all" | ModelVendorId>("all");
+  const [kindFilter, setKindFilter] = useState<"all" | ModelKind>("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "paid" | "free" | "hidden" | "capped">("all");
+
+  const vendorCounts = useMemo(() => {
+    const counts = new Map<ModelVendorId, number>();
+    for (const m of items) {
+      const v = inferModelVendor(m.model);
+      counts.set(v, (counts.get(v) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+  }, [items]);
+
+  const kindCounts = useMemo(() => {
+    const counts: Record<ModelKind, number> = { text: 0, image: 0, decision: 0, embedding: 0 };
+    for (const m of items) {
+      counts[inferModelType(m.model)] += 1;
+    }
+    return counts;
+  }, [items]);
+
+  const freeCount = items.filter((m) => m.freeMode).length;
+  const paidCount = items.length - freeCount;
+  const hiddenCount = items.filter((m) => m.hiddenFromMembers).length;
+  const cappedCount = items.filter((m) => m.maxOutputTokens !== null).length;
+
   const query = search.trim().toLowerCase();
-  const filtered = query ? items.filter((m) => m.model.toLowerCase().includes(query)) : items;
+  const filtered = items.filter((m) => {
+    const vendor = inferModelVendor(m.model);
+    const kind = inferModelType(m.model);
+    if (vendorFilter !== "all" && vendor !== vendorFilter) return false;
+    if (kindFilter !== "all" && kind !== kindFilter) return false;
+    if (statusFilter === "free" && !m.freeMode) return false;
+    if (statusFilter === "paid" && m.freeMode) return false;
+    if (statusFilter === "hidden" && !m.hiddenFromMembers) return false;
+    if (statusFilter === "capped" && m.maxOutputTokens === null) return false;
+    if (!query) return true;
+    return (
+      m.model.toLowerCase().includes(query) ||
+      MODEL_VENDOR_META[vendor].label.toLowerCase().includes(query) ||
+      vendor.includes(query)
+    );
+  });
 
   // 列 → 单元格渲染器。写成 `Record<ModelTableColumnKey, …>` 而非 switch：
   // display.ts 里新增一个列 key 而这里忘了补渲染器 = **类型错误**（漏项无处可逃）。
   const cellRenderers: Record<ModelTableColumnKey, (item: ModelResponse) => ReactNode> = {
-    model: (item) => (
-      <div className="flex items-center gap-1.5">
-        <span className="font-medium">{item.model}</span>
-        <CopyModelButton model={item.model} />
-        {modelBadges(item, isAdmin).map((badge) => (
-          <Badge key={badge.key} variant={badge.variant} title={badge.title}>
-            {badge.label}
+    model: (item) => {
+      const vendor = inferModelVendor(item.model);
+      const kind = inferModelType(item.model);
+      return (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-mono text-xs font-medium text-foreground">{item.model}</span>
+          <CopyModelButton model={item.model} />
+          <Badge variant="outline" className="text-xs font-normal text-muted-foreground">
+            {MODEL_VENDOR_META[vendor].label}
           </Badge>
-        ))}
-      </div>
-    ),
+          {kind !== "text" ? (
+            <Badge variant="secondary" className="text-xs">
+              {MODEL_KIND_META[kind].label}
+            </Badge>
+          ) : null}
+          {modelBadges(item, isAdmin).map((badge) => (
+            <Badge key={badge.key} variant={badge.variant} title={badge.title}>
+              {badge.label}
+            </Badge>
+          ))}
+        </div>
+      );
+    },
     input: (item) => (
       <>
         {formatUsd(item.inputPriceShort)} → {formatUsd(item.inputPriceLong)}
@@ -541,21 +681,22 @@ export default function ModelsPage() {
   };
 
   return (
-    <PageContainer>
-      <PageHeader
+    <div className="flex min-h-screen flex-col">
+      <WorkbenchHeader
         title="Model pricing"
-        // 副标题两角色同一句：「— read-only」对 member 是**多余的**（页面上没有编辑入口，
-        // 而服务端投影已把 admin 才有的列整列拿掉 —— 想说的事实已由「看不到按钮」表达，
-        // 再写一遍只是噪声）。用户 2026-09-23 裁定删除。
-        description="Price table used for usage billing"
+        badge={
+          <HeaderPill>
+            {filtered.length === items.length
+              ? formatNumber(items.length)
+              : `${formatNumber(filtered.length)}/${formatNumber(items.length)}`}
+          </HeaderPill>
+        }
         actions={
-          // Add price / Sync prices 仅 admin：member 发 POST 会被后端 403，按钮本就不该出现
           isAdmin ? (
             <>
-              {/* 同步（10-16-openrouter-price-sync）：服务端拉 OR 目录 → 刷价 + 白名单补插。
-                  失败顶在表格上方（与行控制同款 alert 条），成功回显 synced/inserted 明细。 */}
               <Button
                 variant="outline"
+                size="sm"
                 disabled={syncOpenrouter.isPending}
                 onClick={() => syncOpenrouter.mutate()}
               >
@@ -565,7 +706,7 @@ export default function ModelsPage() {
                 />
                 {syncOpenrouter.isPending ? "Syncing…" : "Sync prices"}
               </Button>
-              <Button onClick={() => setFormOpen(true)}>
+              <Button size="sm" onClick={() => setFormOpen(true)}>
                 <Plus aria-hidden="true" />
                 Add price
               </Button>
@@ -574,30 +715,97 @@ export default function ModelsPage() {
         }
       />
 
-      <Card className="mb-6">
-        <CardHeader className="flex-row items-center justify-between space-y-0">
-          <div>
-            <CardTitle>Model pricing</CardTitle>
-            {/* 副标题（批次 L，2026-09-21 用户裁决）：改显合计 `<N> total`；原先那段分层规则说明
-                （短/长档、缓存价）**移到卡片最下方**的单条 information 文本 —— 见 CardContent 末尾。 */}
-            <CardDescription>{formatNumber(items.length)} total</CardDescription>
-          </div>
-          {items.length > 0 ? (
-            <div className="relative w-40 shrink-0">
-              <Search
-                className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <Input
-                aria-label="Search models"
-                className="pl-9"
-                placeholder="Search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
+      {items.length > 0 ? (
+        <div className="border-b border-border bg-card/40 px-4 py-2 md:px-6">
+          <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2">
+            {/* Model type segmented filter */}
+            <div
+              role="group"
+              aria-label="Filter by model type"
+              className="inline-flex flex-wrap items-center gap-0.5 rounded-md border border-border bg-card p-0.5"
+            >
+              {(
+                [
+                  { id: "all", label: `All (${items.length})`, icon: Layers },
+                  { id: "text", label: `Text (${kindCounts.text})`, icon: MessageSquare },
+                  { id: "image", label: `Image (${kindCounts.image})`, icon: Image },
+                  { id: "decision", label: `Decision (${kindCounts.decision})`, icon: BrainCircuit },
+                  ...(kindCounts.embedding > 0
+                    ? [{ id: "embedding" as const, label: `Embedding (${kindCounts.embedding})`, icon: Layers }]
+                    : []),
+                ] as const
+              ).map((opt) => {
+                const Icon = opt.icon;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={kindFilter === opt.id}
+                    onClick={() => setKindFilter(opt.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-sm px-2.5 py-1 text-xs font-medium transition-colors ${
+                      kindFilter === opt.id
+                        ? "bg-primary/20 text-primary"
+                        : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                    }`}
+                  >
+                    <Icon className="size-3.5" aria-hidden="true" />
+                    {opt.label}
+                  </button>
+                );
+              })}
             </div>
-          ) : null}
-        </CardHeader>
+
+            {/* Compact provider dropdown + status dropdown + search */}
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+              <Select
+                aria-label="Filter by provider"
+                className="h-8 w-40 text-xs"
+                value={vendorFilter}
+                onChange={(e) => setVendorFilter(e.target.value as "all" | ModelVendorId)}
+              >
+                <option value="all">All providers ({items.length})</option>
+                {vendorCounts.map(([vendorId, count]) => (
+                  <option key={vendorId} value={vendorId}>
+                    {MODEL_VENDOR_META[vendorId].label} ({count})
+                  </option>
+                ))}
+              </Select>
+              <Select
+                aria-label="Filter by status"
+                className="h-8 w-32 text-xs"
+                value={statusFilter}
+                onChange={(e) =>
+                  setStatusFilter(
+                    e.target.value as "all" | "paid" | "free" | "hidden" | "capped",
+                  )
+                }
+              >
+                <option value="all">All statuses</option>
+                <option value="paid">Paid ({paidCount})</option>
+                <option value="free">Free ({freeCount})</option>
+                {isAdmin ? <option value="hidden">Hidden ({hiddenCount})</option> : null}
+                {isAdmin ? <option value="capped">Capped ({cappedCount})</option> : null}
+              </Select>
+              <div className="relative min-w-40 flex-1 sm:w-48 sm:flex-none">
+                <Search
+                  className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  aria-label="Search models"
+                  className="h-8 pl-8 text-xs"
+                  placeholder="Search model…"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      <PageContainer>
+      <Card className="overflow-hidden">
         <CardContent className="p-0">
           {/* 行控制失败（无 toast 基建）：顶在表格上方给一条可见提示，不静默吞掉 */}
           {isAdmin && updateModel.isError ? (
@@ -741,6 +949,7 @@ export default function ModelsPage() {
           </div>
         </div>
       </Dialog>
-    </PageContainer>
+      </PageContainer>
+    </div>
   );
 }

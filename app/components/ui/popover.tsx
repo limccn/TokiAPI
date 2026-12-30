@@ -190,7 +190,7 @@ export function Popover({
                 maxHeight: pos.maxHeight,
               }}
               className={cn(
-                "fixed z-50 overflow-y-auto rounded-md border bg-card p-3 shadow-lg outline-none",
+                "fixed z-50 overflow-y-auto rounded-lg border bg-card p-3 shadow-sm outline-none",
                 className,
               )}
             >

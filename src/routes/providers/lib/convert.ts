@@ -3,7 +3,13 @@ import type { Provider } from "../../../db/schema";
 import { maskHeaderValue, maskSecret } from "../../../lib/mask";
 import { parseProviderModels } from "../../../lib/provider-models";
 import type { HttpOptions } from "../../../providers/types";
-import type { ProviderProtocols, ProviderResponse, ProviderType, ThinkingMode } from "../types";
+import type {
+  ProviderAuthMode,
+  ProviderProtocols,
+  ProviderResponse,
+  ProviderType,
+  ThinkingMode,
+} from "../types";
 import { providerProtocolsSchema } from "../types";
 
 /**
@@ -60,6 +66,20 @@ export function toProviderResponse(
     apiKeyMasked: provider.apiKeyPrefix ? maskSecret(provider.apiKeyPrefix) : "",
     models,
     weight: typeof provider.weight === "number" ? provider.weight : 1,
+    priority: typeof provider.priority === "number" ? provider.priority : 0,
+    routeGroup:
+      typeof provider.routeGroup === "string" && provider.routeGroup.length > 0
+        ? provider.routeGroup
+        : "default",
+    authMode: (
+      typeof provider.authMode === "string" &&
+      ["api_key", "subscription_key", "copilot_oauth", "oauth_passthrough"].includes(
+        provider.authMode,
+      )
+        ? provider.authMode
+        : "api_key"
+    ) as ProviderAuthMode,
+    apiKeysPoolCount: provider.apiKeysPoolEnc ? 1 : 0,
     enabled: provider.enabled,
     // R2：思考模式直通（NULL ≡ auto，响应显式返回 null）
     thinkingMode: (provider.thinkingMode ?? null) as ThinkingMode,
@@ -71,6 +91,7 @@ export function toProviderResponse(
       ...(httpOptions?.userAgent !== undefined ? { userAgent: httpOptions.userAgent } : {}),
       headers,
       body: httpOptions?.body ?? {},
+      ...(httpOptions?.geoPolicy !== undefined ? { geoPolicy: httpOptions.geoPolicy } : {}),
     },
     // 09-28 批次 5：null ⇒ 键整个省略（条件展开，不用 `as` 撒谎）
     ...(preset !== null ? { preset } : {}),

@@ -25,12 +25,14 @@ import {
   parseResolvedEndpoints,
   type ResolvedEndpoint,
 } from "../../../providers/endpoints";
-import { providerIdParamSchema } from "../types";
+import { providerIdParamSchema, testProviderInputSchema } from "../types";
 import {
   buildProbeSpecs,
+  buildSpecializedProbeSpec,
   pickProbeModel,
   probeTimeoutMs,
   runProbes,
+  type ProbeCategory,
 } from "../lib/probe";
 
 export function testProviderRoute(app: Hono<AppEnv>): void {
@@ -83,6 +85,29 @@ export function testProviderRoute(app: Hono<AppEnv>): void {
       }
     }
 
+    let requestedModel: string | undefined;
+    let category: ProbeCategory = "all";
+    const contentType = c.req.header("content-type") ?? "";
+    if (contentType.includes("application/json")) {
+      const rawText = await c.req.text();
+      if (rawText.trim().length > 0) {
+        let rawJson: unknown;
+        try {
+          rawJson = JSON.parse(rawText);
+        } catch {
+          throw new HTTPException(400, { message: "Invalid JSON body" });
+        }
+        const parsedInput = testProviderInputSchema.safeParse(rawJson);
+        if (!parsedInput.success) {
+          throw new HTTPException(400, {
+            message: parsedInput.error.issues[0]?.message ?? "Invalid test options",
+          });
+        }
+        requestedModel = parsedInput.data.model?.trim() || undefined;
+        category = parsedInput.data.category ?? "all";
+      }
+    }
+
     let models: Record<string, string>;
     try {
       const parsed: unknown = JSON.parse(existing.models);
@@ -93,7 +118,7 @@ export function testProviderRoute(app: Hono<AppEnv>): void {
     } catch {
       models = {};
     }
-    const model = pickProbeModel(models);
+    const model = requestedModel ?? pickProbeModel(models);
     if (model === null) {
       throw new HTTPException(400, {
         message: "Provider has no model mapping to test with",
@@ -131,7 +156,18 @@ export function testProviderRoute(app: Hono<AppEnv>): void {
       throw error;
     }
 
-    const probes = await runProbes(buildProbeSpecs(cfg, model, resolved), timeoutMs);
+    const specs =
+      category === "all"
+        ? buildProbeSpecs(cfg, model, resolved)
+        : category === "chat"
+          ? buildProbeSpecs(
+              cfg,
+              model,
+              resolved.filter((ep) => ep.face !== "embeddings" && ep.face !== "systemone"),
+            )
+          : [buildSpecializedProbeSpec(cfg, model, category, resolved)];
+
+    const probes = await runProbes(specs, timeoutMs);
 
     // 只记结果梗概，不记 URL 之外的请求细节（密钥在 header，天然不入日志）
     logger.info("provider_tested", {

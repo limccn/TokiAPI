@@ -100,6 +100,7 @@ function buildRequest(
           Authorization: `Bearer ${cfg.apiKey}`,
         },
         cfg,
+        req.incomingMeta,
       ),
       body: JSON.stringify(body),
     },

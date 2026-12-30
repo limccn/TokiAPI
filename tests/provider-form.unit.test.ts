@@ -36,6 +36,10 @@ const PROVIDER: ProviderResponse = {
   apiKeyMasked: "sk-****abcd",
   models: { "gpt-4o": "gpt-4o-2024-11-20", "gpt-4o-mini": "gpt-4o-mini" },
   weight: 3,
+  priority: 0,
+  routeGroup: "default",
+  authMode: "api_key",
+  apiKeysPoolCount: 0,
   enabled: true,
   thinkingMode: "budget",
   reasoningRoundtrip: true,
@@ -145,8 +149,11 @@ describe("拆分契约：两个编辑弹窗各提交各的字段（N1）", () =>
       return;
     }
     expect(Object.keys(parsed.data).sort()).toEqual([
+      "authMode",
       "httpOptions",
+      "priority",
       "reasoningRoundtrip",
+      "routeGroup",
       "thinkingMode",
       "upstreamTimeoutMs",
       "weight",
@@ -289,13 +296,10 @@ describe("校验失败落点", () => {
     }
   });
 
-  it("models 行校验：缺 `=` 与「有 `=` 但半边为空」都算错（两条 refine 各走一条）", () => {
-    // 只喂第一种时，schema 里**最后那道** refine（「内部名与上游名都要非空」）**从未被执行**，
-    // 而用例名却在声称它 —— 判错分支的用例必须把每条分支都走到。
+  it("models 行校验：支持同名简写，「有 `=` 但半边为空」算错", () => {
     const cases: Array<[string, string]> = [
-      ["gpt-4o", "整行没有 =（第二道 refine 拦下）"],
-      ["a=", "有 = 但上游名为空（过了第二道，由最后一道拦下）"],
-      ["=b", "有 = 但内部名为空（同上）"],
+      ["a=", "有 = 但上游名为空"],
+      ["=b", "有 = 但内部名为空"],
     ];
     for (const [modelsText, why] of cases) {
       const parsed = parseBasicsUpdate(fullForm({ modelsText }));
@@ -304,7 +308,13 @@ describe("校验失败落点", () => {
         expect(parsed.errors.models, why).toBeTruthy();
       }
     }
-    // 对照：两半都非空时确实通过 —— 否则上面三条可能只是「什么都判错」的恒假锁
+    // 同名简写（Wave 2）：`gpt-4o` ≡ `gpt-4o=gpt-4o`
+    const shorthand = parseBasicsUpdate(fullForm({ modelsText: "gpt-4o" }));
+    expect(shorthand.ok).toBe(true);
+    if (shorthand.ok) {
+      expect(shorthand.data.models).toEqual({ "gpt-4o": "gpt-4o" });
+    }
+    // 对照：两半都非空时确实通过
     const good = parseBasicsUpdate(fullForm({ modelsText: "a=b" }));
     expect(good.ok).toBe(true);
     if (good.ok) {
@@ -494,6 +504,55 @@ describe("从模板填充（presetToFormFill，design §2.4：选中即预填、
     expect(created.ok).toBe(true);
     if (created.ok) {
       expect(created.data).not.toHaveProperty("preset");
+    }
+  });
+});
+
+describe("Phase 2 authMode 与 Multi-Key Pool 解析", () => {
+  it("create 载荷默认携带 authMode，多行 apiKeysPoolText 解析为去空数组；空文本省略 apiKeysPool", () => {
+    const withPool = parseCreateForm(
+      fullForm({
+        apiKey: "sk-primary",
+        authMode: "copilot_oauth",
+        apiKeysPoolText: " gho_a \n\n  gho_b \n",
+      }),
+    );
+    expect(withPool.ok).toBe(true);
+    if (withPool.ok) {
+      expect(withPool.data.authMode).toBe("copilot_oauth");
+      expect(withPool.data.apiKeysPool).toEqual(["gho_a", "gho_b"]);
+    }
+
+    const withoutPool = parseCreateForm(
+      fullForm({
+        apiKey: "sk-primary",
+        apiKeysPoolText: "  \n ",
+      }),
+    );
+    expect(withoutPool.ok).toBe(true);
+    if (withoutPool.ok) {
+      expect(withoutPool.data.authMode).toBe("api_key");
+      expect(withoutPool.data).not.toHaveProperty("apiKeysPool");
+    }
+  });
+
+  it("advanced 更新携带 authMode 与非空 apiKeysPool，留空省略 apiKeysPool 以保留原池", () => {
+    const updated = parseAdvancedUpdate(
+      fullForm({
+        authMode: "subscription_key",
+        apiKeysPoolText: "sk-1\nsk-2",
+      }),
+    );
+    expect(updated.ok).toBe(true);
+    if (updated.ok) {
+      expect(updated.data.authMode).toBe("subscription_key");
+      expect(updated.data.apiKeysPool).toEqual(["sk-1", "sk-2"]);
+    }
+
+    const kept = parseAdvancedUpdate(fullForm({ apiKeysPoolText: "" }));
+    expect(kept.ok).toBe(true);
+    if (kept.ok) {
+      expect(kept.data).not.toHaveProperty("apiKeysPool");
     }
   });
 });

@@ -35,28 +35,33 @@ export function RevokeInviteDialog({ invite, onClose }: RevokeInviteDialogProps)
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title="Revoke this link?"
-      description="New redemptions stop immediately. Session JWTs already issued stay valid until they expire."
-    >
-      <div className="space-y-4">
-        <p className="font-mono text-xs text-muted-foreground">{invite.session}</p>
-        {error === null ? null : (
-          <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={onClose}>
+      title="Revoke share link"
+      description="New redemptions stop immediately."
+      footer={
+        <>
+          <Button variant="outline" size="sm" onClick={onClose}>
             Cancel
           </Button>
           <Button
             variant="destructive"
+            size="sm"
             onClick={() => void confirm()}
             disabled={revoke.isPending}
           >
-            {revoke.isPending ? "Revoking…" : "Revoke link"}
+            {revoke.isPending ? "Revoking…" : "Revoke"}
           </Button>
-        </div>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <p className="rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground">
+          {invite.session}
+        </p>
+        {error === null ? null : (
+          <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {error}
+          </p>
+        )}
       </div>
     </Dialog>
   );

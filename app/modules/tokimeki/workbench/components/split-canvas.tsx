@@ -220,7 +220,7 @@ export function SplitCanvas({
         <div className="pointer-events-none absolute inset-0 z-20" aria-hidden="true">
           <div
             className={cn(
-              "absolute flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-primary/15 text-xs font-medium text-primary transition-all duration-150",
+              "absolute flex items-center justify-center rounded-lg border border-dashed border-primary bg-primary/10 text-xs font-medium text-primary transition-all duration-150",
               isRightEdge
                 ? "inset-y-1 right-1 left-1/2"
                 : isBottomEdge
@@ -246,7 +246,7 @@ export function SplitCanvas({
     if (dropIntent.slot !== slot) return null;
     return (
       <div
-        className="pointer-events-none absolute inset-1 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-primary/15 text-xs font-medium text-primary"
+        className="pointer-events-none absolute inset-1 z-20 flex items-center justify-center rounded-lg border border-dashed border-primary bg-primary/10 text-xs font-medium text-primary"
         aria-hidden="true"
       >
         <span className="rounded-md bg-background/95 px-2.5 py-1 shadow">

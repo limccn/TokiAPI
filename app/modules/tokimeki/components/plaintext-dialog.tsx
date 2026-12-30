@@ -38,11 +38,27 @@ export function PlaintextDialog({ result, onClose }: PlaintextDialogProps) {
         if (!open) onClose();
       }}
       title="Master token created"
-      description="Copy it now — it will not be shown again."
+      description="Copy it now — shown once."
+      footer={
+        <>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void handleCopy()}
+            aria-label={copied ? "Copied" : "Copy token to clipboard"}
+          >
+            {copied ? <Check className="size-3.5 text-success" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+            {copied ? "Copied" : "Copy"}
+          </Button>
+          <Button size="sm" onClick={onClose}>
+            Done
+          </Button>
+        </>
+      }
     >
       {result ? (
-        <div className="space-y-4">
-          <div className="rounded-md border bg-muted/50 p-3">
+        <div className="space-y-3">
+          <div className="rounded-md border border-border bg-background p-3">
             <code className="block break-all font-mono text-xs leading-relaxed">
               {result.token}
             </code>
@@ -52,21 +68,6 @@ export function PlaintextDialog({ result, onClose }: PlaintextDialogProps) {
               {copyError}
             </p>
           ) : null}
-          <div className="flex justify-end gap-2">
-            <Button
-              variant="outline"
-              size="icon"
-              onClick={() => void handleCopy()}
-              aria-label={copied ? "Copied" : "Copy token to clipboard"}
-            >
-              {copied ? <Check className="text-success" aria-hidden="true" /> : <Copy aria-hidden="true" />}
-            </Button>
-            <Button onClick={onClose}>Done</Button>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Store it where the host runs. To rotate, create a new token and replace the old value;
-            the previous token remains valid until it expires.
-          </p>
         </div>
       ) : null}
     </Dialog>

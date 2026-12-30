@@ -12,6 +12,9 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import type { FieldErrors, ProviderFormState } from "../form";
 import { ApiKeyMask } from "./api-key-mask";
+import { ModelMappingEditor } from "./model-mapping-editor";
+import { HttpOptionsEditor } from "./http-options-editor";
+import { ProtocolFacesEditor } from "./protocol-faces-editor";
 
 // ============= 基础信息（Add / Edit basics 共用）=============
 
@@ -34,6 +37,10 @@ export interface ProviderBasicsFieldsProps {
   apiKeyMode: ApiKeyMode;
   /** 编辑态：models 留空 = 保持原映射。新建态：必填。 */
   editing: boolean;
+  /** 已保存的 Provider ID（用于直接从服务器拉取上游 /models）。 */
+  providerId?: number;
+  /** 可选：来自当前选中厂商预设的推荐模型列表。 */
+  suggestedModels?: readonly string[];
 }
 
 export function ProviderBasicsFields({
@@ -42,6 +49,8 @@ export function ProviderBasicsFields({
   errors,
   apiKeyMode,
   editing,
+  providerId,
+  suggestedModels,
 }: ProviderBasicsFieldsProps) {
   return (
     <>
@@ -66,6 +75,7 @@ export function ProviderBasicsFields({
           >
             <option value="openai">openai</option>
             <option value="anthropic">anthropic</option>
+            <option value="gemini">gemini</option>
             {/* 09-28 批次 5：custom = 「OpenAI/Anthropic 兼容的其余上游」，选中即要求
                 显式协议面声明（下方 protocols 字段）；运行时行为由解析真源决定，
                 type 本身只是方言/面表语义的入口。 */}
@@ -85,81 +95,51 @@ export function ProviderBasicsFields({
           aria-invalid={errors.baseUrl !== undefined}
         />
         {errors.baseUrl ? <p className="text-xs text-destructive">{errors.baseUrl}</p> : null}
-        {/* 09-17 OpenRouter 事故（baseurl-shape-finding.md §2.2）：openai 面按字面拼接、
-            不自动补 /v1 —— 提示常驻（custom 面对此最敏感，但 legacy 面同样适用）。 */}
-        <p className="text-xs text-muted-foreground">
-          Complete path including the version segment (e.g. /v1, /api/v1) — it is never
-          auto-completed.
-        </p>
       </div>
-
-      {value.type === "custom" ? (
-        <div className="space-y-2">
-          <Label htmlFor="provider-protocols">Protocol faces (JSON, required for custom)</Label>
-          <Textarea
-            id="provider-protocols"
-            rows={6}
-            className="font-mono text-xs"
-            placeholder={JSON.stringify(
-              {
-                chat: { policy: "verbatim" },
-                messages: { baseUrl: "https://api.deepseek.com/anthropic", policy: "verbatim" },
-                responses: { policy: "convert" },
-              },
-              null,
-              2,
-            )}
-            value={value.protocolsText}
-            onChange={(e) => onChange({ protocolsText: e.target.value })}
-            aria-invalid={errors.protocols !== undefined}
-          />
-          <p className="text-xs text-muted-foreground">
-            Declares which protocol faces this upstream natively serves (chat / completions /
-            embeddings / messages / responses). A face baseUrl takes effect only for{" "}
-            <code>verbatim</code> faces; <code>convert</code> faces always hit this record&apos;s
-            base URL. Declared faces replace the implicit face table of the openai/anthropic types
-            entirely.
-          </p>
-          {errors.protocols ? (
-            <p className="text-xs text-destructive">{errors.protocols}</p>
-          ) : null}
-        </div>
-      ) : (
-        // 09-28 批次 5 复核补（legacy 残留语义的如实呈现）：切回 openai/anthropic 时本表单
-        // 不提交声明（buildProtocolsPayload 按 type 载荷），但库里已存的 protocols **不会被
-        // 清掉**——解析真源对非 NULL protocols 一律按声明面表解析（完全取代隐式面表，与
-        // type 无关）。没有这条提示，protocols 字段随 type 切换消失，用户会误以为已回退。
-        // 编辑态才显示（新建态不存在「已存的声明」）；清空回退走 API（PATCH protocols: null），
-        // 前端表单 schema 刻意不带该键（update.ts 省略 = 不改动）。
-        editing && value.protocolsText.trim() !== "" ? (
-          <p className="text-xs text-muted-foreground">
-            A stored protocol-face declaration remains in effect on this record even while the type
-            is openai/anthropic — switching the type does not clear it. It stays authoritative until
-            removed via the API (PATCH with <code>protocols: null</code>).
-          </p>
-        ) : null
-      )}
 
       <ApiKeyField value={value} onChange={onChange} errors={errors} mode={apiKeyMode} />
 
-      <div className="space-y-2">
-        <Label htmlFor="provider-models">Model mapping (internal=upstream, one per line)</Label>
-        <Textarea
-          id="provider-models"
-          rows={4}
-          placeholder={"gpt-4o=gpt-4o-2024-11-20\nclaude-sonnet=claude-sonnet-4.5"}
-          value={value.modelsText}
-          onChange={(e) => onChange({ modelsText: e.target.value })}
-          aria-invalid={errors.models !== undefined}
+      <ModelMappingEditor
+        value={value.modelsText}
+        onChange={(modelsText) => onChange({ modelsText })}
+        error={errors.models}
+        editing={editing}
+        providerId={providerId}
+        previewConfig={
+          providerId === undefined
+            ? { type: value.type, baseUrl: value.baseUrl, apiKey: value.apiKey }
+            : undefined
+        }
+        suggestedModels={suggestedModels}
+      />
+
+      {/* Protocol faces 移至 Model mapping 下方，改为可视化开关卡片 */}
+      {value.type === "custom" ? (
+        <ProtocolFacesEditor
+          value={value.protocolsText}
+          onChange={(protocolsText) => onChange({ protocolsText })}
+          error={errors.protocols}
         />
-        {errors.models ? <p className="text-xs text-destructive">{errors.models}</p> : null}
-        {editing ? (
-          <p className="text-xs text-muted-foreground">
-            Leave empty to keep the current mapping (there is no way to clear all mappings — set
-            them individually or recreate the provider).
-          </p>
-        ) : null}
-      </div>
+      ) : (
+        editing && value.protocolsText.trim() !== "" ? (
+          <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-2 text-xs">
+            <span className="text-muted-foreground">
+              {value.clearProtocols
+                ? "Stored protocol-face declaration will be cleared on save (reverts to type defaults)."
+                : "A stored protocol-face declaration remains in effect even while type is not custom."}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-6 shrink-0 px-2 text-xs"
+              onClick={() => onChange({ clearProtocols: !value.clearProtocols })}
+            >
+              {value.clearProtocols ? "Keep stored" : "Reset to defaults"}
+            </Button>
+          </div>
+        ) : null
+      )}
     </>
   );
 }
@@ -200,9 +180,6 @@ function ApiKeyField({ value, onChange, errors, mode }: ApiKeyFieldProps) {
             Edit
           </Button>
         </div>
-        <p className="text-xs text-muted-foreground">
-          Stored keys are only ever shown masked. Click Edit to replace it.
-        </p>
       </div>
     );
   }
@@ -233,9 +210,6 @@ function ApiKeyField({ value, onChange, errors, mode }: ApiKeyFieldProps) {
         ) : null}
       </div>
       {errors.apiKey ? <p className="text-xs text-destructive">{errors.apiKey}</p> : null}
-      {editing ? (
-        <p className="text-xs text-muted-foreground">Leave empty to keep the existing key.</p>
-      ) : null}
     </div>
   );
 }
@@ -251,120 +225,228 @@ export interface ProviderAdvancedFieldsProps {
 export function ProviderAdvancedFields({ value, onChange, errors }: ProviderAdvancedFieldsProps) {
   const httpOptionsError = errors.httpOptions ?? null;
   return (
-    <>
-      <div className="space-y-2">
-        <Label htmlFor="provider-http-options">HTTP options (JSON, optional)</Label>
-        <Textarea
-          id="provider-http-options"
-          rows={4}
-          className="font-mono text-xs"
-          placeholder={JSON.stringify(
-            { userAgent: "MyAgent/1.0", headers: { "X-Provider": "acme" }, body: { temperature: 0 } },
-            null,
-            2,
-          )}
-          value={value.httpOptionsText}
-          onChange={(e) => onChange({ httpOptionsText: e.target.value })}
-          aria-invalid={httpOptionsError !== null}
-        />
-        <p className="text-xs text-muted-foreground">
-          Overrides User-Agent, adds/overrides headers and body fields on upstream requests. Stored
-          header values are shown masked — leave the field empty to keep them, or retype a full
-          value to replace it.
-        </p>
-        {/* 09-28 批次 5：多协议记录的覆盖面语义（implement.md 批次 5 #3）——httpOptions 是
-            provider 级配置，不按协议面拆分：body/headers 覆盖对这条记录的**所有**协议面生效。 */}
-        <p className="text-xs text-muted-foreground">
-          These overrides apply to every protocol face of this record — body/header rewrites are
-          provider-level, not per-face.
-        </p>
-        {httpOptionsError ? <p className="text-xs text-destructive">{httpOptionsError}</p> : null}
+    <div className="space-y-5">
+      {/* 1. Phase 2 认证模式与多 Key 池 */}
+      <div className="space-y-3 rounded-lg border border-border bg-muted/15 p-3.5">
+        <p className="text-sm font-medium">Authentication &amp; Multi-Key Pool</p>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="provider-auth-mode" className="text-xs">
+            Auth mode
+          </Label>
+          <Select
+            id="provider-auth-mode"
+            value={value.authMode}
+            onChange={(e) =>
+              onChange({ authMode: e.target.value as ProviderFormState["authMode"] })
+            }
+          >
+            <option value="api_key">Standard API Key (default)</option>
+            <option value="subscription_key">Subscription Key (Coding Plan endpoint)</option>
+            <option value="copilot_oauth">GitHub Copilot OAuth (auto short-lived token exchange)</option>
+            <option value="oauth_passthrough">OAuth Token Passthrough (subscription)</option>
+          </Select>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="provider-keys-pool" className="text-xs">
+            Multi-Key Pool (optional, one key per line)
+          </Label>
+          <Textarea
+            id="provider-keys-pool"
+            rows={3}
+            className="font-mono text-xs"
+            placeholder={"sk-key-1\nsk-key-2\nsk-key-3"}
+            value={value.apiKeysPoolText}
+            onChange={(e) => onChange({ apiKeysPoolText: e.target.value })}
+          />
+        </div>
       </div>
 
-      <div className="space-y-2">
-        <Label htmlFor="provider-weight">Weight (load balance)</Label>
-        <Input
-          id="provider-weight"
-          type="number"
-          min={1}
-          max={1000}
-          value={value.weight}
-          onChange={(e) => onChange({ weight: e.target.valueAsNumber || 0 })}
-          aria-invalid={errors.weight !== undefined}
-        />
-        <p className="text-xs text-muted-foreground">
-          Requests are split across providers sharing a model proportionally to weight (1-1000).
-        </p>
-        {errors.weight ? <p className="text-xs text-destructive">{errors.weight}</p> : null}
+      {/* 2. Traffic Routing & Failover */}
+      <div className="space-y-3 rounded-lg border border-border bg-muted/15 p-3.5">
+        <p className="text-sm font-medium">Traffic Routing &amp; Failover</p>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="space-y-1.5">
+            <Label htmlFor="provider-priority" className="text-xs">
+              Priority tier
+            </Label>
+            <Input
+              id="provider-priority"
+              type="number"
+              min={-1000}
+              max={1000}
+              value={value.priority}
+              onChange={(e) =>
+                onChange({
+                  priority: Number.isNaN(e.target.valueAsNumber) ? 0 : e.target.valueAsNumber,
+                })
+              }
+              aria-invalid={errors.priority !== undefined}
+            />
+            <div className="flex flex-wrap gap-1">
+              {[
+                { label: "Primary 100", val: 100 },
+                { label: "Normal 0", val: 0 },
+                { label: "Fallback -10", val: -10 },
+              ].map((p) => (
+                <button
+                  key={p.val}
+                  type="button"
+                  onClick={() => onChange({ priority: p.val })}
+                  className={`rounded border px-1.5 py-0.5 text-[10px] transition-colors ${
+                    value.priority === p.val
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+            {errors.priority ? <p className="text-xs text-destructive">{errors.priority}</p> : null}
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="provider-weight" className="text-xs">
+              Weight (1–1000)
+            </Label>
+            <Input
+              id="provider-weight"
+              type="number"
+              min={1}
+              max={1000}
+              value={value.weight}
+              onChange={(e) => onChange({ weight: e.target.valueAsNumber || 0 })}
+              aria-invalid={errors.weight !== undefined}
+            />
+            {errors.weight ? <p className="text-xs text-destructive">{errors.weight}</p> : null}
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="provider-route-group" className="text-xs">
+              Route group
+            </Label>
+            <Input
+              id="provider-route-group"
+              placeholder="default"
+              value={value.routeGroup}
+              onChange={(e) => onChange({ routeGroup: e.target.value })}
+              aria-invalid={errors.routeGroup !== undefined}
+            />
+            <div className="flex flex-wrap gap-1">
+              {["default", "coding", "vip", "fallback"].map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => onChange({ routeGroup: g })}
+                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
+                    value.routeGroup === g
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {g}
+                </button>
+              ))}
+            </div>
+            {errors.routeGroup ? (
+              <p className="text-xs text-destructive">{errors.routeGroup}</p>
+            ) : null}
+          </div>
+        </div>
       </div>
 
-      <div className="space-y-2">
-        <Label htmlFor="provider-thinking-mode">Thinking mode (anthropic upstream)</Label>
-        <Select
-          id="provider-thinking-mode"
-          value={value.thinkingMode ?? "auto"}
-          onChange={(e) => {
-            const v = e.target.value;
-            onChange({
-              thinkingMode: v === "auto" ? null : (v as Exclude<ProviderFormState["thinkingMode"], null>),
-            });
-          }}
-        >
-          <option value="auto">auto — adaptive line (default)</option>
-          <option value="adaptive">adaptive — force adaptive thinking</option>
-          <option value="budget">budget — legacy fixed-budget models</option>
-          <option value="off">off — drop reasoning_effort</option>
-        </Select>
-        <p className="text-xs text-muted-foreground">
-          Maps inbound <code>reasoning_effort</code> (Codex / OpenAI clients) to Anthropic{" "}
-          <code>output_config.effort</code>. auto prefers the adaptive line; budget is for old
-          models that only accept <code>thinking.budget_tokens</code> (passthrough only, effort
-          mapping is skipped).
-        </p>
-      </div>
+      {/* 3. Outbound GeoIP & HTTP Options */}
+      <HttpOptionsEditor
+        value={value.httpOptionsText}
+        onChange={(httpOptionsText) => onChange({ httpOptionsText })}
+        error={httpOptionsError}
+      />
 
-      <div className="space-y-2">
-        <label className="flex items-start gap-2 text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
+      {/* 4. Model Behavior & Timeout */}
+      <div className="space-y-4 rounded-lg border border-border bg-muted/15 p-3.5">
+        <p className="text-sm font-medium">Model Behavior &amp; Timeout</p>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="provider-thinking-mode" className="text-xs">
+              Thinking mode (Anthropic / Gemini)
+            </Label>
+            <Select
+              id="provider-thinking-mode"
+              value={value.thinkingMode ?? "auto"}
+              onChange={(e) => {
+                const v = e.target.value;
+                onChange({
+                  thinkingMode:
+                    v === "auto" ? null : (v as Exclude<ProviderFormState["thinkingMode"], null>),
+                });
+              }}
+            >
+              <option value="auto">auto — adaptive line (default)</option>
+              <option value="adaptive">adaptive — force adaptive thinking</option>
+              <option value="budget">budget — legacy fixed-budget models</option>
+              <option value="off">off — drop reasoning_effort</option>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="provider-upstream-timeout" className="text-xs">
+              Upstream timeout (ms)
+            </Label>
+            <Input
+              id="provider-upstream-timeout"
+              type="number"
+              min={1000}
+              max={600000}
+              step={1000}
+              placeholder="60000 (default)"
+              value={value.upstreamTimeoutMs}
+              onChange={(e) => onChange({ upstreamTimeoutMs: e.target.value })}
+              aria-invalid={errors.upstreamTimeoutMs !== undefined}
+            />
+            <div className="flex flex-wrap gap-1">
+              {[
+                { label: "30s", val: "30000" },
+                { label: "60s", val: "60000" },
+                { label: "120s", val: "120000" },
+                { label: "300s", val: "300000" },
+              ].map((t) => (
+                <button
+                  key={t.val}
+                  type="button"
+                  onClick={() => onChange({ upstreamTimeoutMs: t.val })}
+                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
+                    value.upstreamTimeoutMs === t.val
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            {errors.upstreamTimeoutMs ? (
+              <p className="text-xs text-destructive">{errors.upstreamTimeoutMs}</p>
+            ) : null}
+          </div>
+        </div>
+
+        <label className="flex items-center gap-2 text-xs font-medium">
           <input
             type="checkbox"
             id="provider-reasoning-roundtrip"
             checked={value.reasoningRoundtrip}
             onChange={(e) => onChange({ reasoningRoundtrip: e.target.checked })}
-            className="mt-0.5"
           />
           <span>
-            Reasoning round-trip <span className="text-muted-foreground">(openai upstream)</span>
+            Reasoning round-trip (<code>reasoning_content</code>)
           </span>
         </label>
-        <p className="text-xs text-muted-foreground">
-          Keep assistant <code>reasoning_content</code> when forwarding to the upstream (required by
-          deepseek thinking-mode models). Off by default — upstreams receive no{" "}
-          <code>reasoning_content</code>.
-        </p>
       </div>
-
-      <div className="space-y-2">
-        <Label htmlFor="provider-upstream-timeout">Upstream timeout (ms)</Label>
-        <Input
-          id="provider-upstream-timeout"
-          type="number"
-          min={1000}
-          max={600000}
-          step={1000}
-          placeholder="60000 (default)"
-          value={value.upstreamTimeoutMs}
-          onChange={(e) => onChange({ upstreamTimeoutMs: e.target.value })}
-          aria-invalid={errors.upstreamTimeoutMs !== undefined}
-        />
-        <p className="text-xs text-muted-foreground">
-          Timeout for upstream responses. Slow long-generation models (e.g. b.ai glm-5.3-flash) may
-          need 120000+. Leave empty for the 60s default.
-        </p>
-        {errors.upstreamTimeoutMs ? (
-          <p className="text-xs text-destructive">{errors.upstreamTimeoutMs}</p>
-        ) : null}
-      </div>
-    </>
+    </div>
   );
 }
 

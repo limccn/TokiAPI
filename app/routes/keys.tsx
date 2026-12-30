@@ -26,7 +26,7 @@ import { formatDateTime, formatNumber } from "@/lib/format";
 import { copyToClipboard } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import { PageContainer } from "@/components/layout/page-container";
-import { PageHeader } from "@/components/layout/page-header";
+import { HeaderPill, WorkbenchHeader } from "@/components/layout/workbench-header";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -34,7 +34,7 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ErrorState, EmptyState } from "@/components/ui/states";
 import {
   Table,
@@ -661,19 +661,17 @@ export default function KeysPage() {
     : items;
 
   return (
-    <PageContainer>
-      <PageHeader
+    <div className="flex min-h-screen flex-col">
+      <WorkbenchHeader
         title="API keys"
-        description={
-          isAdmin
-            ? "Create and manage gateway keys; revoke is permanent and cannot be undone"
-            : "Create and manage gateway keys for your account"
+        badge={
+          <HeaderPill>
+            {keysQuery.isLoading ? "…" : formatNumber(keysQuery.data?.total ?? 0)}
+          </HeaderPill>
         }
         actions={
-          // 浏览他人 Key 时不提供「Create key」：后端 create 恒把 Key 建在**当前登录者**名下，
-          // 在「正在看别人」的语境下点它会得到一个挂在自己名下、却以为建给了对方的 Key。
           viewingOther ? undefined : (
-            <Button onClick={() => setCreateOpen(true)}>
+            <Button size="sm" onClick={() => setCreateOpen(true)}>
               <Plus aria-hidden="true" />
               Create key
             </Button>
@@ -681,65 +679,65 @@ export default function KeysPage() {
         }
       />
 
-      <Card className="mb-6">
-        <CardHeader className="flex-col items-start gap-3 space-y-0 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <CardTitle>API keys</CardTitle>
-            {/* 副标题（批次 L，2026-09-21 用户裁决）：删掉「new keys are always created under your
-                own account.」—— 「Create key 恒建在当前登录者名下」这件事，浏览他人 Key 时**不显示**
-                该按钮（见上方 PageHeader actions）本身已经表达了，再写一句是冗余；
-                同时由「仅 viewingOther 时显示」改为**常显**的 `<N> total. Revoke is permanent.`，
-                与 providers / models 两页的 `x,xxx total` 同一范式。
-                计数取查询返回的 total 而非 items.length —— useKeys 默认 limit=50，Key 多时长度会截断。 */}
-            <CardDescription>
-              {viewingOther
-                ? `Viewing keys of ${
-                    /* UserResponse.id 是 string（userResponseSchema 把整型 id 序列化成字符串），
-                       而 keys 的 userId 是 number —— 必须显式转换，否则恒 find 不到、回落成 user #N。 */
-                    users.find((u) => Number(u.id) === viewingUserId)?.name ?? `user #${viewingUserId}`
-                  }. `
-                : null}
-              {keysQuery.isLoading ? "…" : formatNumber(keysQuery.data?.total ?? 0)} total. Revoke is
-              permanent.
-            </CardDescription>
-          </div>
-          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-            {isAdmin ? (
-              <div className="w-full sm:w-56">
-                <Label htmlFor="keys-owner" className="sr-only">
-                  Key owner
-                </Label>
-                <Select
-                  id="keys-owner"
-                  value={ownerFilter === "me" ? "me" : String(ownerFilter)}
-                  onChange={(e) => setOwnerFilter(e.target.value === "me" ? "me" : Number(e.target.value))}
-                >
-                  <option value="me">My keys</option>
-                  {users.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name} ({u.email})
-                    </option>
-                  ))}
-                </Select>
-              </div>
-            ) : null}
+      {/* Inline owner + search toolbar */}
+      {isAdmin || items.length > 0 ? (
+        <div className="border-b border-border bg-card/40 px-4 py-2 md:px-6">
+          <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {isAdmin ? (
+                <div className="w-56">
+                  <Label htmlFor="keys-owner" className="sr-only">
+                    Key owner
+                  </Label>
+                  <Select
+                    id="keys-owner"
+                    className="h-8 text-xs"
+                    value={ownerFilter === "me" ? "me" : String(ownerFilter)}
+                    onChange={(e) =>
+                      setOwnerFilter(e.target.value === "me" ? "me" : Number(e.target.value))
+                    }
+                  >
+                    <option value="me">My keys</option>
+                    {users.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name} ({u.email})
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              ) : null}
+              {viewingOther ? (
+                <span className="text-xs text-muted-foreground">
+                  Viewing{" "}
+                  <strong className="font-medium text-foreground">
+                    {users.find((u) => Number(u.id) === viewingUserId)?.name ??
+                      `user #${viewingUserId}`}
+                  </strong>
+                </span>
+              ) : null}
+            </div>
+
             {items.length > 0 ? (
-              <div className="relative w-full shrink-0 sm:w-40">
+              <div className="relative w-full sm:w-56">
                 <Search
-                  className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                  className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
                   aria-hidden="true"
                 />
                 <Input
                   aria-label="Search keys"
-                  className="pl-9"
-                  placeholder="Search"
+                  className="h-8 pl-8 text-xs"
+                  placeholder="Search keys…"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
               </div>
             ) : null}
           </div>
-        </CardHeader>
+        </div>
+      ) : null}
+
+      <PageContainer>
+      <Card className="overflow-hidden">
         <CardContent className="p-0">
           {keysQuery.isLoading ? (
             <div className="flex h-40 items-center justify-center text-sm text-muted-foreground">
@@ -863,6 +861,7 @@ export default function KeysPage() {
           }
         }}
       />
-    </PageContainer>
+      </PageContainer>
+    </div>
   );
 }

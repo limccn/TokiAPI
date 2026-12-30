@@ -49,6 +49,8 @@ import {
 } from "../../providers/forward-headers";
 import type { Logger } from "../../lib/logger";
 import { decryptSecret } from "../../lib/security";
+import { resolveUpstreamCredential } from "../../providers/auth";
+import { redactSecretsInBody } from "../../lib/redact";
 import {
   maskModelInData,
   maskModelInErrorMessage,
@@ -59,9 +61,10 @@ import { resolveModelId, strip1mSuffix } from "../../lib/model-id";
 import { sanitizeToolCallPairs } from "../../lib/tool-call-hygiene";
 import {
   atOrThrow,
+  buildAttemptPlan,
   isCircuitOpen,
   openCircuit,
-  pickHealthyProvider,
+  type CircuitReason,
   type RouteCandidate,
 } from "../../lib/provider-router";
 import {
@@ -106,6 +109,7 @@ import {
 } from "./lib/body-timeout";
 import {
   createAnthropicUsageDetector,
+  createGeminiUsageDetector,
   createResponsesUsageDetector,
   wrapStreamWithSettlement,
 } from "../../lib/stream-settle";
@@ -199,11 +203,19 @@ export interface ResolvedProvider {
   type: string;
   baseUrl: string;
   apiKeyEnc: string;
+  /** 认证模式（Wave 3 Phase 2：api_key | subscription_key | copilot_oauth | oauth_passthrough）。 */
+  authMode: string;
+  /** 单渠道多 Key 加密池（Wave 5 Batch C，NULL ≡ 单 apiKeyEnc）。 */
+  apiKeysPoolEnc: string | null;
   /** 高级 HTTP 选项密文（NULL ≡ 未配置）。 */
   httpOptionsEnc: string | null;
   models: Record<string, string>;
   /** 负载均衡权重（DB 列；缺失按 1 兜底）。 */
   weight: number;
+  /** 优先级梯队（Wave 5，默认 0；越大越优先）。 */
+  priority: number;
+  /** 路由分组（Wave 5，默认 "default"）。 */
+  routeGroup: string;
   /** 思考模式（R2，NULL ≡ auto）。 */
   thinkingMode: string | null;
   /** reasoning 输入项回传（Workstream B，NULL ≡ false）。 */
@@ -259,13 +271,19 @@ export async function resolveCandidates(
   model: string,
   logger: Logger,
   inboundFace?: ProviderFace,
+  allowedGroups?: readonly string[] | null,
 ): Promise<ResolvedProvider[]> {
   const rows = await db
     .select()
     .from(providers)
     .where(eq(providers.enabled, true))
     .orderBy(asc(providers.id));
-  const parsed = parseEnabledEndpoints(rows, logger);
+  const groupFilter =
+    allowedGroups && allowedGroups.length > 0 ? new Set(allowedGroups) : null;
+  const filteredRows = groupFilter
+    ? rows.filter((r) => groupFilter.has(r.routeGroup || "default"))
+    : rows;
+  const parsed = parseEnabledEndpoints(filteredRows, logger);
   const collect = (wantFace: ProviderFace | null): ResolvedProvider[] => {
     const out: ResolvedProvider[] = [];
     for (const { row, resolved } of parsed) {
@@ -280,9 +298,16 @@ export async function resolveCandidates(
           type: row.type,
           baseUrl: row.baseUrl,
           apiKeyEnc: row.apiKeyEnc,
+          authMode: typeof row.authMode === "string" && row.authMode.length > 0 ? row.authMode : "api_key",
+          apiKeysPoolEnc: row.apiKeysPoolEnc ?? null,
           httpOptionsEnc: row.httpOptionsEnc,
           models,
           weight: typeof row.weight === "number" && row.weight >= 1 ? row.weight : 1,
+          priority: typeof row.priority === "number" ? row.priority : 0,
+          routeGroup:
+            typeof row.routeGroup === "string" && row.routeGroup.length > 0
+              ? row.routeGroup
+              : "default",
           thinkingMode: row.thinkingMode ?? null,
           reasoningRoundtrip: row.reasoningRoundtrip ?? null,
           upstreamTimeoutMs: row.upstreamTimeoutMs ?? null,
@@ -464,8 +489,26 @@ export function proxyRouteWithOptions(
         }
       }
 
-      // 4. 模型路由：候选池（面偏好优先，无命中回退全量；design §4.2）
-      const candidates = await resolveCandidates(db, model, logger, inboundFace);
+      // 4. 模型路由：候选池（分组过滤 + 面偏好优先，无命中回退全量；design §4.2 + Wave 5）
+      let allowedGroups: string[] | null = null;
+      const rawAllowedGroups = (auth.key as { allowedGroups?: string | null }).allowedGroups;
+      if (typeof rawAllowedGroups === "string" && rawAllowedGroups.length > 0) {
+        try {
+          const parsedGroups: unknown = JSON.parse(rawAllowedGroups);
+          if (Array.isArray(parsedGroups)) {
+            allowedGroups = parsedGroups.filter((g): g is string => typeof g === "string");
+          }
+        } catch {
+          allowedGroups = null;
+        }
+      }
+      const candidates = await resolveCandidates(
+        db,
+        model,
+        logger,
+        inboundFace,
+        allowedGroups,
+      );
       if (candidates.length === 0) {
         logger.warn("model_not_routed", { model: billingModel, keyId: auth.key.id });
         const rejectedLog: RequestLogRecord = {
@@ -617,7 +660,23 @@ export function proxyRouteWithOptions(
         const routeCandidates: RouteCandidate[] = candidates.map((c) => ({
           providerId: c.providerId,
           weight: c.weight,
+          priority: c.priority,
+          routeGroup: c.routeGroup,
         }));
+        const metaObj =
+          rawBody["metadata"] && typeof rawBody["metadata"] === "object"
+            ? (rawBody["metadata"] as Record<string, unknown>)
+            : null;
+        const affinitySeed: string | number =
+          c.req.header("x-session-id") ??
+          c.req.header("x-affinity-key") ??
+          (typeof rawBody["prompt_cache_key"] === "string" && rawBody["prompt_cache_key"].length > 0
+            ? rawBody["prompt_cache_key"]
+            : undefined) ??
+          (typeof metaObj?.["user_id"] === "string" && metaObj["user_id"].length > 0
+            ? metaObj["user_id"]
+            : undefined) ??
+          auth.key.id;
         // O4.2（09-11-kv-ops-optimization）：请求内 memo 去重——预筛已读过的候选
         // 填充循环不再重读（消除「首选被断路跳过」场景的重复读）。
         const circuitMemo = new Map<number, boolean>();
@@ -630,23 +689,14 @@ export function proxyRouteWithOptions(
           circuitMemo.set(providerId, open);
           return open;
         };
-        const picked = await pickHealthyProvider(routeCandidates, auth.key.id, readOpen);
-        if (picked === null) {
+        const plan = await buildAttemptPlan(routeCandidates, affinitySeed, readOpen, 3);
+        if (plan.length === 0) {
           allCircuitsOpen = true;
         } else {
-          attempts.push(
-            candidates.find((c) => c.providerId === picked.providerId) ??
-              atOrThrow(candidates, 0, "resolveCandidates"),
-          );
-          for (const cand of candidates) {
-            if (attempts.some((a) => a.providerId === cand.providerId)) {
-              continue;
-            }
-            if (!(await readOpen(cand.providerId))) {
-              attempts.push(cand);
-            }
-            if (attempts.length >= 2) {
-              break;
+          for (const planned of plan) {
+            const found = candidates.find((cand) => cand.providerId === planned.providerId);
+            if (found) {
+              attempts.push(found);
             }
           }
         }
@@ -779,10 +829,19 @@ export function proxyRouteWithOptions(
           endpoint.dialect === dialectForFace(inboundFace);
         activeVerbatim = useVerbatim;
 
-        // 解密上游密钥（仅请求内存中使用）
+        // 解析上游凭据（Wave 3 Phase 2 + Wave 5 Batch C：单 Key / 多 Key 池 / GitHub Copilot OAuth 换票）
         let upstreamKey: string;
         try {
-          upstreamKey = await decryptSecret(cand.apiKeyEnc, c.env.GATEWAY_SECRET_KEY);
+          const cred = await resolveUpstreamCredential({
+            providerId: cand.providerId,
+            authMode: cand.authMode,
+            apiKeyEnc: cand.apiKeyEnc,
+            apiKeysPoolEnc: cand.apiKeysPoolEnc,
+            secretKey: c.env.GATEWAY_SECRET_KEY,
+            kv: c.env.CACHE_KV,
+            affinitySeed: auth.key.id,
+          });
+          upstreamKey = cred.apiKey;
         } catch (error) {
           if (error instanceof Error) {
             logger.error("provider_key_decrypt_failed", {
@@ -851,10 +910,34 @@ export function proxyRouteWithOptions(
             }
             convertPrepared = true;
           }
+          const incomingIp =
+            c.req.header("cf-connecting-ip") ??
+            c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ??
+            c.req.header("x-real-ip");
+          const incomingCountry = c.req.header("cf-ipcountry");
+          const incomingAcceptLang = c.req.header("accept-language");
+          const incomingMeta =
+            incomingIp || incomingCountry || incomingAcceptLang
+              ? {
+                  ...(incomingIp ? { ip: incomingIp } : {}),
+                  ...(incomingCountry ? { country: incomingCountry } : {}),
+                  ...(incomingAcceptLang ? { acceptLanguage: incomingAcceptLang } : {}),
+                }
+              : undefined;
+          if (incomingMeta !== undefined) {
+            internalReq.incomingMeta = incomingMeta;
+          }
+          // Wave 5 Batch C（Magpie 特色）：按 API Key 可选开启出站高置信度密钥脱敏
+          const shouldRedact =
+            (auth.key as { redactSecrets?: boolean }).redactSecrets === true;
+          const safeRawBody = shouldRedact ? redactSecretsInBody(rawBody).body : rawBody;
+          if (shouldRedact && !useVerbatim) {
+            internalReq.body = redactSecretsInBody(internalReq.body).body;
+          }
           // D2 分派（批次 3）：verbatim ⇒ 开集体 + 7 项注入（verbatimRequest，URL = 该面端点）；
           // convert ⇒ adapter.buildRequest 现路径逐字节不变（design §4.2）。
           upstreamReq = useVerbatim
-            ? verbatimRequest(rawBody, endpoint, cfg, internalReq.anthropicBeta)
+            ? verbatimRequest(safeRawBody, endpoint, cfg, internalReq.anthropicBeta, incomingMeta)
             : adapter.buildRequest(internalReq, cfg);
         } catch (error) {
           if (error instanceof AdapterError) {
@@ -964,8 +1047,12 @@ export function proxyRouteWithOptions(
           };
           await recordRequestLog(db, errorLog);
           enqueueUsage(c, errorLog);
-          // 4xx（非 429）为客户端错误，转候选也不会成功：透传，不转移（错误消息伪装）
-          const retryable = upstreamResp.status === 429 || upstreamResp.status >= 500;
+          // 4xx（非 429/401/402）为客户端错误，转候选也不会成功；
+          // 多候选时 401/402（凭据失效/配额耗尽）触发 600s 长冷却并转移下一候选（Wave 5）。
+          const isAuthOrQuota =
+            multiCandidate && (upstreamResp.status === 401 || upstreamResp.status === 402);
+          const retryable =
+            upstreamResp.status === 429 || upstreamResp.status >= 500 || isAuthOrQuota;
           if (!retryable) {
             if (verbatimErrorRaw !== null) {
               // verbatim（AC7）：上游错误体原样 + 上游状态码 + 转发头（retry-after /
@@ -985,8 +1072,15 @@ export function proxyRouteWithOptions(
               toContentStatus(upstreamResp.status),
             );
           }
-          // 429 / 5xx：可转移 → 写断路器 + 转移下一候选
-          const reason = upstreamResp.status === 429 ? "429" : "5xx";
+          // 429 / 5xx / (多候选 401/402)：可转移 → 写断路器 + 转移下一候选
+          const reason: CircuitReason =
+            upstreamResp.status === 429
+              ? "429"
+              : upstreamResp.status === 401
+                ? "auth"
+                : upstreamResp.status === 402
+                  ? "quota"
+                  : "5xx";
           if (multiCandidate) {
             await openCircuit(c.env.CACHE_KV, cand.providerId, reason);
             logger.warn("provider_failover", {
@@ -1133,6 +1227,7 @@ export function proxyRouteWithOptions(
         // adapter.type === "anthropic" ⇔ activeEndpoint.dialect === "anthropic" ——
         // 各分支与 detector 均按端点方言（而非 provider.type 记录形态）判定（design §3）。
         const upstreamAnthropic = adapter.type === "anthropic";
+        const upstreamNeedsConvert = adapter.createStreamToOpenAI !== undefined;
         // 流式直通门（承重点 4，design §4.1 合取）：端点声明 streamPassthrough ∧
         // 端点方言 === 入站面原生方言 ∧ **端点面 === 入站面**（边界 A，批次 4）。前两条件
         // 缺一不可：
@@ -1166,7 +1261,7 @@ export function proxyRouteWithOptions(
             // U7：流空闲超时（每 chunk 重置；复用成功候选的 per-provider 配置）
             idleTimeoutMs: providerTimeoutMs,
           });
-        } else if (upstreamAnthropic && transformStream !== undefined) {
+        } else if (upstreamNeedsConvert && transformStream !== undefined) {
           outboundStream = transformStream(
             wrapStreamWithSettlement(
               adapter.transformStreamToOpenAI(upstreamResp.body),
@@ -1175,9 +1270,11 @@ export function proxyRouteWithOptions(
               { idleTimeoutMs: providerTimeoutMs },
             ),
           );
-        } else if (upstreamAnthropic) {
+        } else if (upstreamNeedsConvert) {
           outboundStream = wrapStreamWithSettlement(upstreamResp.body, settleCb, logger, {
-            detector: createAnthropicUsageDetector(),
+            detector: upstreamAnthropic
+              ? createAnthropicUsageDetector()
+              : createGeminiUsageDetector(),
             transform: adapter.createStreamToOpenAI?.(),
             idleTimeoutMs: providerTimeoutMs,
           });

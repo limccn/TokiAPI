@@ -18,6 +18,10 @@ export function createProviderRoute(app: Hono<AppEnv>): void {
     const db = createDb(c.env);
 
     const apiKeyEnc = await encryptSecret(body.apiKey, c.env.GATEWAY_SECRET_KEY);
+    const apiKeysPoolEnc =
+      body.apiKeysPool && body.apiKeysPool.length > 0
+        ? await encryptSecret(JSON.stringify(body.apiKeysPool), c.env.GATEWAY_SECRET_KEY)
+        : null;
     // httpOptions 与 apiKey 同规范 AES-GCM 加密（headers 可能含上游认证值）
     const httpOptionsEnc =
       body.httpOptions !== undefined
@@ -35,6 +39,10 @@ export function createProviderRoute(app: Hono<AppEnv>): void {
         models: JSON.stringify(body.models),
         enabled: body.enabled,
         weight: body.weight,
+        priority: body.priority,
+        routeGroup: body.routeGroup,
+        authMode: body.authMode,
+        apiKeysPoolEnc,
         httpOptionsEnc,
         thinkingMode: body.thinkingMode ?? null,
         reasoningRoundtrip: body.reasoningRoundtrip ?? false,
