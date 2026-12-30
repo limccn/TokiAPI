@@ -23,9 +23,9 @@ const CATEGORY_TABS: Array<{ id: CategoryTab; label: string }> = [
 
 const AUTH_MODE_LABELS: Record<string, string> = {
   api_key: "API Key",
-  subscription_key: "订阅 Key",
+  subscription_key: "Subscription",
   copilot_oauth: "Copilot OAuth",
-  oauth_passthrough: "订阅 OAuth",
+  oauth_passthrough: "OAuth",
   gateway: "Gateway",
 };
 
@@ -100,7 +100,7 @@ export function VendorPresetPicker({
   return (
     <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Label className="text-sm font-medium">Vendor template (cc-switch style, optional)</Label>
+        <Label className="text-sm font-medium">Vendor template</Label>
         {selectedPreset ? (
           <Button
             type="button"
@@ -174,22 +174,22 @@ export function VendorPresetPicker({
               <div className="flex w-full items-center justify-between gap-1">
                 <span className="truncate font-medium">{preset.label}</span>
                 {isPlanned ? (
-                  <Badge variant="muted" className="shrink-0 text-[10px]">
+                  <Badge variant="muted" className="shrink-0 text-xs">
                     Phase 2
                   </Badge>
                 ) : preset.status === "beta" ? (
-                  <Badge variant="outline" className="shrink-0 text-[10px]">
+                  <Badge variant="outline" className="shrink-0 text-xs">
                     Beta
                   </Badge>
                 ) : null}
               </div>
               <div className="flex flex-wrap items-center gap-1">
-                <Badge variant="outline" className="text-[10px]">
+                <Badge variant="outline" className="text-xs">
                   {AUTH_MODE_LABELS[preset.authMode] ?? preset.authMode}
                 </Badge>
                 {preset.category === "china" ? (
-                  <Badge variant="muted" className="text-[10px]">
-                    {preset.region === "cn" ? "中国区 CN" : "海外区 Global"}
+                  <Badge variant="muted" className="text-xs">
+                    {preset.region === "cn" ? "CN" : "Global"}
                   </Badge>
                 ) : null}
               </div>

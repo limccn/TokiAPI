@@ -36,6 +36,8 @@ export interface ProviderBasicsFieldsProps {
   apiKeyMode: ApiKeyMode;
   /** 编辑态：models 留空 = 保持原映射。新建态：必填。 */
   editing: boolean;
+  /** 已保存的 Provider ID（用于直接从服务器拉取上游 /models）。 */
+  providerId?: number;
   /** 可选：来自当前选中厂商预设的推荐模型列表。 */
   suggestedModels?: readonly string[];
 }
@@ -46,6 +48,7 @@ export function ProviderBasicsFields({
   errors,
   apiKeyMode,
   editing,
+  providerId,
   suggestedModels,
 }: ProviderBasicsFieldsProps) {
   return (
@@ -164,6 +167,12 @@ export function ProviderBasicsFields({
         onChange={(modelsText) => onChange({ modelsText })}
         error={errors.models}
         editing={editing}
+        providerId={providerId}
+        previewConfig={
+          providerId === undefined
+            ? { type: value.type, baseUrl: value.baseUrl, apiKey: value.apiKey }
+            : undefined
+        }
         suggestedModels={suggestedModels}
       />
     </>

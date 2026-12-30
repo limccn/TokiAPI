@@ -153,17 +153,17 @@ export function ProviderDiagnosticsPanel({ provider, active }: ProviderDiagnosti
               <PingCard ping={phase.ping} />
               <CreditsBanner credits={credits} />
 
-              <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
                 <span>
                   <strong className="text-foreground">
                     {phase.probes.filter((p) => p.ok).length} of {phase.probes.length}
                   </strong>{" "}
-                  chat text endpoints responded · model{" "}
-                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
-                    {phase.model}
-                  </code>{" "}
-                  · timeout {Math.round(phase.timeoutMs / 1000)}s
+                  endpoints responded
                 </span>
+                <code className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                  {phase.model}
+                </code>
+                <span className="text-xs">timeout {Math.round(phase.timeoutMs / 1000)}s</span>
               </div>
 
               {provider.protocols === undefined ? (
@@ -279,7 +279,7 @@ function SpecializedModelTestSection({
                 setLastResult(null);
               }}
             >
-              决策模型
+              Decision
             </Button>
             <Button
               type="button"
@@ -291,7 +291,7 @@ function SpecializedModelTestSection({
                 setLastResult(null);
               }}
             >
-              Embeddings 模型
+              Embeddings
             </Button>
             <Button
               type="button"
@@ -303,7 +303,7 @@ function SpecializedModelTestSection({
                 setLastResult(null);
               }}
             >
-              图像生成模型
+              Image &amp; Video
             </Button>
           </div>
 
@@ -319,7 +319,7 @@ function SpecializedModelTestSection({
                   setLastResult(null);
                 }}
               >
-                图像生成 (Image)
+                Image
               </Button>
               <Button
                 type="button"
@@ -331,17 +331,16 @@ function SpecializedModelTestSection({
                   setLastResult(null);
                 }}
               >
-                视频生成 (Video)
+                Video
               </Button>
             </div>
           ) : null}
         </div>
 
-        {/* 模型选择 / 手动输入 + 触发按钮 */}
         <div className="flex flex-wrap items-end gap-2">
           <div className="min-w-64 flex-1 space-y-1.5">
             <Label htmlFor="specialized-probe-model" className="text-xs">
-              Target model (select from mapped models or type model ID)
+              Model
             </Label>
             <Input
               id="specialized-probe-model"
@@ -379,7 +378,7 @@ function SpecializedModelTestSection({
                 key={m}
                 type="button"
                 onClick={() => setModelInput(m)}
-                className={`rounded border px-1.5 py-0.5 font-mono text-[11px] transition-colors ${
+                className={`rounded-sm border px-1.5 py-0.5 font-mono text-xs transition-colors ${
                   modelInput === m
                     ? "border-primary bg-primary/10 text-primary"
                     : "border-border bg-muted/40 hover:border-primary/60"
@@ -408,7 +407,7 @@ function SpecializedModelTestSection({
                   <div className="flex items-center gap-2">
                     {probe.ok ? (
                       <CircleCheck
-                        className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+                        className="size-4 shrink-0 text-success"
                         aria-hidden="true"
                       />
                     ) : (
@@ -421,12 +420,12 @@ function SpecializedModelTestSection({
                     <Badge variant={probe.ok ? "success" : "destructive"}>
                       {probe.status !== null ? `HTTP ${probe.status}` : "Network error"}
                     </Badge>
-                    <Badge variant="outline" className="font-mono text-[10px]">
+                    <Badge variant="outline" className="font-mono text-xs">
                       {lastResult.model}
                     </Badge>
                   </div>
-                  <span className="font-mono text-xs text-muted-foreground">
-                    TTFB {probe.ttfbMs}ms · Total {probe.totalMs}ms
+                  <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                    TTFB {probe.ttfbMs}ms / Total {probe.totalMs}ms
                   </span>
                 </div>
                 <p className="mt-2 break-all rounded bg-muted/40 px-2 py-1 font-mono text-xs text-muted-foreground">
@@ -478,14 +477,14 @@ function CreditsBanner({ credits }: { credits: CreditsState }) {
     );
   }
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs">
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-success/25 bg-success/10 px-3.5 py-2.5 text-xs">
       <div className="flex items-center gap-2">
         <Coins
-          className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+          className="size-4 shrink-0 text-success"
           aria-hidden="true"
         />
         <span className="font-medium text-foreground">{data.vendor} Available Credits:</span>
-        <span className="font-mono text-sm font-semibold text-emerald-700 dark:text-emerald-300">
+        <span className="font-mono text-sm font-semibold text-success tabular-nums">
           {data.balance !== null && data.balance !== undefined
             ? `${data.currency ?? ""} ${data.balance}`
             : "N/A"}
@@ -517,7 +516,7 @@ function PingCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           {ping.reachable ? (
-            <Wifi className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            <Wifi className="size-4 text-success" aria-hidden="true" />
           ) : (
             <WifiOff className="size-4 text-destructive" aria-hidden="true" />
           )}
@@ -526,8 +525,8 @@ function PingCard({
             {pingStatusLabel(ping)}
           </Badge>
         </div>
-        <span className="font-mono text-xs text-muted-foreground">
-          TTFB {ping.ttfbMs}ms · Total {ping.totalMs}ms
+        <span className="font-mono text-xs text-muted-foreground tabular-nums">
+          TTFB {ping.ttfbMs}ms / Total {ping.totalMs}ms
         </span>
       </div>
       {ping.url ? (
@@ -560,7 +559,7 @@ function ProbeCard({
         <div className="flex items-center gap-2">
           {probe.ok ? (
             <CircleCheck
-              className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+              className="size-4 shrink-0 text-success"
               aria-hidden="true"
             />
           ) : (
@@ -573,8 +572,8 @@ function ProbeCard({
           {declared ? <Badge variant="outline">declared</Badge> : null}
         </div>
         <div className="flex items-center gap-3">
-          <span className="font-mono text-xs text-muted-foreground">
-            TTFB {probe.ttfbMs}ms · Total {probe.totalMs}ms
+          <span className="font-mono text-xs text-muted-foreground tabular-nums">
+            TTFB {probe.ttfbMs}ms / Total {probe.totalMs}ms
           </span>
           <Button
             type="button"

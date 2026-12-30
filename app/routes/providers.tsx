@@ -17,14 +17,14 @@ import { useResetCircuit } from "@/modules/providers/hooks/use-reset-circuit";
 import { hasHttpOptions } from "@/modules/providers/form";
 import type { ProviderResponse } from "@/modules/providers/types";
 import { ApiKeyMask } from "@/modules/providers/components/api-key-mask";
-import { formatDateTime, formatNumber } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
-import { PageHeader } from "@/components/layout/page-header";
+import { HeaderPill, WorkbenchHeader } from "@/components/layout/workbench-header";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { ErrorState, EmptyState } from "@/components/ui/states";
 import {
@@ -63,18 +63,23 @@ export default function ProvidersPage() {
   };
 
   const items = providersQuery.data?.items ?? [];
+  const enabledCount = items.filter((p) => p.enabled).length;
+  const brokenCount = items.filter((p) => p.circuitBroken).length;
 
-  // 前端内存过滤（列表量小；API 无 search 参数）
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "enabled" | "disabled" | "broken">("all");
   const query = search.trim().toLowerCase();
-  const filtered = query
-    ? items.filter(
-        (p) =>
-          p.name.toLowerCase().includes(query) ||
-          p.baseUrl.toLowerCase().includes(query) ||
-          p.apiKeyMasked.toLowerCase().includes(query),
-      )
-    : items;
+  const filtered = items.filter((p) => {
+    if (statusFilter === "enabled" && !p.enabled) return false;
+    if (statusFilter === "disabled" && p.enabled) return false;
+    if (statusFilter === "broken" && !p.circuitBroken) return false;
+    if (!query) return true;
+    return (
+      p.name.toLowerCase().includes(query) ||
+      p.baseUrl.toLowerCase().includes(query) ||
+      p.apiKeyMasked.toLowerCase().includes(query)
+    );
+  });
 
   // 分页（批次 L，2026-09-21 用户裁决）：前端内存分页 —— useProviders 一次返回全部
   // （GET /api/providers 无 limit/offset 参数，返回体也不带 total），过滤同样是内存的，
@@ -86,48 +91,81 @@ export default function ProvidersPage() {
   const pageItems = filtered.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE);
 
   return (
-    <PageContainer>
-      <PageHeader
+    <div className="flex min-h-screen flex-col">
+      <WorkbenchHeader
         title="Providers"
-        description="Upstream AI providers and their model mappings (admin)"
+        badge={
+          <HeaderPill>
+            <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
+            {enabledCount}/{items.length}
+          </HeaderPill>
+        }
         actions={
-          <Button onClick={() => void navigate("/providers/new")}>
+          <Button size="sm" onClick={() => void navigate("/providers/new")}>
             <Plus aria-hidden="true" />
             Add provider
           </Button>
         }
       />
 
-      <Card className="mb-6">
-        <CardHeader className="flex-row items-center justify-between space-y-0">
-          <div>
-            <CardTitle>Providers</CardTitle>
-            {/* 副标题（批次 L，2026-09-21 用户裁决）：原「Add and manage upstream providers」只是
-                复述标题 + 卡片自带搜索框已表达的「可管理」，删掉，改显合计 `<N> total`
-                （与 billing「Transactions」卡、keys/models 同款）。取 items.length 而非
-                filtered.length：这是**本卡收藏总数**，不随搜索框内容跳动；搜索时的可见条数
-                由页尾的 "Showing X–Y of Z" 负责。 */}
-            <CardDescription>{formatNumber(items.length)} total</CardDescription>
+      {/* Inline filter & search bar */}
+      <div className="border-b border-border bg-card/40 px-4 py-2 md:px-6">
+        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2">
+          <div
+            role="group"
+            aria-label="Filter providers by status"
+            className="inline-flex items-center gap-0.5 rounded-md border border-border bg-card p-0.5"
+          >
+            {(
+              [
+                { id: "all", label: `All (${items.length})` },
+                { id: "enabled", label: `Enabled (${enabledCount})` },
+                { id: "disabled", label: `Disabled (${items.length - enabledCount})` },
+                ...(brokenCount > 0 ? [{ id: "broken" as const, label: `Circuit open (${brokenCount})` }] : []),
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={statusFilter === opt.id}
+                onClick={() => {
+                  setStatusFilter(opt.id);
+                  setPage(0);
+                }}
+                className={`rounded-sm px-2.5 py-1 text-xs font-medium transition-colors ${
+                  statusFilter === opt.id
+                    ? "bg-primary/20 text-primary"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
+
           {items.length > 0 ? (
-            <div className="relative w-40 shrink-0">
+            <div className="relative w-full sm:w-56">
               <Search
-                className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
                 aria-hidden="true"
               />
               <Input
                 aria-label="Search providers"
-                className="pl-9"
-                placeholder="Search"
+                className="h-8 pl-8 text-xs"
+                placeholder="Search name, URL, key…"
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value);
-                  setPage(0); // 换了结果集就回第 1 页，否则会停在旧结果的第 N 页上
+                  setPage(0);
                 }}
               />
             </div>
           ) : null}
-        </CardHeader>
+        </div>
+      </div>
+
+      <PageContainer>
+      <Card className="overflow-hidden">
         <CardContent className="p-0">
           {providersQuery.isLoading ? (
             <div className="flex h-40 items-center justify-center text-sm text-muted-foreground">
@@ -172,7 +210,7 @@ export default function ProvidersPage() {
                             {provider.name}
                           </Link>
                           {provider.preset ? (
-                            <Badge variant="muted" className="text-[10px]">
+                            <Badge variant="muted" className="text-xs">
                               {provider.preset}
                             </Badge>
                           ) : null}
@@ -181,8 +219,8 @@ export default function ProvidersPage() {
                       <TableCell className="hidden sm:table-cell">
                         <div className="flex flex-wrap items-center gap-1">
                           <Badge variant="outline">{provider.type}</Badge>
-                          <Badge variant="muted" className="font-mono text-[10px]">
-                            P{provider.priority}·{provider.routeGroup}
+                          <Badge variant="muted" className="font-mono text-xs">
+                            P{provider.priority} {provider.routeGroup}
                           </Badge>
                         </div>
                       </TableCell>
@@ -213,7 +251,7 @@ export default function ProvidersPage() {
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                className="h-5 px-1.5 text-[10px]"
+                                className="h-6 px-2 text-xs"
                                 disabled={resetCircuit.isPending}
                                 onClick={() => resetCircuit.mutate(provider.id)}
                               >
@@ -350,6 +388,7 @@ export default function ProvidersPage() {
           </div>
         </div>
       </Dialog>
-    </PageContainer>
+      </PageContainer>
+    </div>
   );
 }

@@ -1,8 +1,10 @@
-// POST /api/providers/:id/fetch-models — 从上游 /models 拉取可用模型 ID 列表（Wave 5，admin）。
+// POST /api/providers/fetch-models-preview & POST /api/providers/:id/fetch-models
+// Fetch available model IDs from upstream /models (admin only).
 import { zValidator } from "@hono/zod-validator";
 import { eq } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import type { Hono } from "hono";
+import { z } from "zod";
 import type { AppEnv } from "../../../types";
 import { providers } from "../../../db/schema";
 import { createDb } from "../../../db";
@@ -13,6 +15,12 @@ import type { HttpOptions, ProviderConfig, ProviderType } from "../../../provide
 import { providerIdParamSchema } from "../types";
 
 const FETCH_MODELS_TIMEOUT_MS = 10_000;
+
+const previewFetchModelsSchema = z.object({
+  type: z.enum(["openai", "anthropic", "gemini", "custom"]),
+  baseUrl: z.string().url(),
+  apiKey: z.string().min(1),
+});
 
 function extractModelIds(dialect: string, payload: unknown): string[] {
   if (!payload || typeof payload !== "object") {
@@ -40,7 +48,61 @@ function extractModelIds(dialect: string, payload: unknown): string[] {
   return [];
 }
 
+async function fetchModelsFromUpstream(params: {
+  type: string;
+  baseUrl: string;
+  apiKey: string;
+  httpOptions?: HttpOptions;
+}): Promise<string[]> {
+  const base = params.baseUrl.replace(/\/+$/, "");
+  const isAnthropic = params.type === "anthropic";
+  const isGemini = params.type === "gemini";
+  const url = isAnthropic
+    ? base.endsWith("/v1")
+      ? `${base}/models`
+      : `${base}/v1/models`
+    : `${base}/models`;
+
+  const defaultHeaders: Record<string, string> = isAnthropic
+    ? { "x-api-key": params.apiKey, "anthropic-version": "2023-06-01" }
+    : isGemini
+      ? { "x-goog-api-key": params.apiKey }
+      : { Authorization: `Bearer ${params.apiKey}` };
+
+  const cfg: ProviderConfig = {
+    type: (params.type === "custom" ? "openai" : params.type) as ProviderType,
+    baseUrl: params.baseUrl,
+    apiKey: params.apiKey,
+    models: {},
+    ...(params.httpOptions !== undefined ? { httpOptions: params.httpOptions } : {}),
+  };
+
+  const resp = await fetchUpstream(
+    url,
+    { method: "GET", headers: buildUpstreamHeaders(defaultHeaders, cfg) },
+    FETCH_MODELS_TIMEOUT_MS,
+  );
+  if (!resp.ok) {
+    throw new HTTPException(502, {
+      message: `Upstream /models returned HTTP ${resp.status}`,
+    });
+  }
+  const data: unknown = await resp.json();
+  return [...new Set(extractModelIds(params.type, data))].sort();
+}
+
 export function fetchModelsRoute(app: Hono<AppEnv>): void {
+  // Preview fetch for unsaved providers (/providers/new) — registered before /:id.
+  app.post(
+    "/fetch-models-preview",
+    zValidator("json", previewFetchModelsSchema),
+    async (c) => {
+      const { type, baseUrl, apiKey } = c.req.valid("json");
+      const models = await fetchModelsFromUpstream({ type, baseUrl, apiKey });
+      return c.json({ success: true as const, models });
+    },
+  );
+
   app.post(
     "/:id/fetch-models",
     zValidator("param", providerIdParamSchema),
@@ -65,41 +127,12 @@ export function fetchModelsRoute(app: Hono<AppEnv>): void {
         }
       }
 
-      const base = row.baseUrl.replace(/\/+$/, "");
-      const isAnthropic = row.type === "anthropic";
-      const isGemini = row.type === "gemini";
-      const url = isAnthropic
-        ? base.endsWith("/v1")
-          ? `${base}/models`
-          : `${base}/v1/models`
-        : `${base}/models`;
-
-      const defaultHeaders: Record<string, string> = isAnthropic
-        ? { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }
-        : isGemini
-          ? { "x-goog-api-key": apiKey }
-          : { Authorization: `Bearer ${apiKey}` };
-
-      const cfg: ProviderConfig = {
-        type: (row.type === "custom" ? "openai" : row.type) as ProviderType,
+      const models = await fetchModelsFromUpstream({
+        type: row.type,
         baseUrl: row.baseUrl,
         apiKey,
-        models: {},
-        ...(httpOptions !== undefined ? { httpOptions } : {}),
-      };
-
-      const resp = await fetchUpstream(
-        url,
-        { method: "GET", headers: buildUpstreamHeaders(defaultHeaders, cfg) },
-        FETCH_MODELS_TIMEOUT_MS,
-      );
-      if (!resp.ok) {
-        throw new HTTPException(502, {
-          message: `Upstream /models returned HTTP ${resp.status}`,
-        });
-      }
-      const data: unknown = await resp.json();
-      const models = [...new Set(extractModelIds(row.type, data))].sort();
+        httpOptions,
+      });
       return c.json({ success: true as const, models });
     },
   );

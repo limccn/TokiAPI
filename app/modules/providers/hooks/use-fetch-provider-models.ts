@@ -9,3 +9,19 @@ export function useFetchProviderModels() {
       }),
   });
 }
+
+export interface FetchModelsPreviewInput {
+  type: "openai" | "anthropic" | "gemini" | "custom";
+  baseUrl: string;
+  apiKey: string;
+}
+
+export function useFetchProviderModelsPreview() {
+  return useMutation({
+    mutationFn: (input: FetchModelsPreviewInput) =>
+      apiFetch<{ success: true; models: string[] }>("/api/providers/fetch-models-preview", {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+  });
+}

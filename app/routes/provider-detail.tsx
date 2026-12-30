@@ -1,9 +1,9 @@
 // /providers/:id — Provider 独立三 Tab 工作台（Wave 3.5，替代 Edit basics / Edit advanced / Test connection 弹窗）。
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { ArrowLeft, Download, Pencil, SlidersHorizontal, Trash2, Zap } from "lucide-react";
+import { useNavigate, useParams, useSearchParams } from "react-router";
+import { Pencil, SlidersHorizontal, Trash2, Zap } from "lucide-react";
 import { PageContainer } from "@/components/layout/page-container";
-import { PageHeader } from "@/components/layout/page-header";
+import { HeaderPill, WorkbenchHeader } from "@/components/layout/workbench-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,7 +14,6 @@ import { useProviders } from "@/modules/providers/hooks/use-providers";
 import { useUpdateProvider } from "@/modules/providers/hooks/use-update-provider";
 import { useDeleteProvider } from "@/modules/providers/hooks/use-delete-provider";
 import { useResetCircuit } from "@/modules/providers/hooks/use-reset-circuit";
-import { useFetchProviderModels } from "@/modules/providers/hooks/use-fetch-provider-models";
 import {
   parseAdvancedUpdate,
   parseBasicsUpdate,
@@ -100,27 +99,18 @@ export default function ProviderDetailPage() {
   }
 
   return (
-    <PageContainer>
-      <div className="mb-3">
-        <Link
-          to="/providers"
-          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft className="size-4" aria-hidden="true" />
-          Back to Providers
-        </Link>
-      </div>
-
-      <PageHeader
+    <div className="flex min-h-screen flex-col">
+      <WorkbenchHeader
         title={provider.name}
-        description={provider.baseUrl}
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
+        backTo="/providers"
+        backLabel="Back to Providers"
+        badge={
+          <>
             <Badge variant="outline">{provider.type}</Badge>
             {provider.preset ? <Badge variant="muted">{provider.preset}</Badge> : null}
-            <Badge variant="muted">
-              P{provider.priority} · {provider.routeGroup}
-            </Badge>
+            <HeaderPill>
+              P{provider.priority} {provider.routeGroup}
+            </HeaderPill>
             {provider.circuitBroken ? (
               <div className="flex items-center gap-1">
                 <Badge variant="destructive">circuit open ({provider.circuitReason})</Badge>
@@ -128,14 +118,18 @@ export default function ProviderDetailPage() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="h-7 text-xs"
+                  className="h-6 px-2 text-xs"
                   disabled={resetCircuit.isPending}
                   onClick={() => resetCircuit.mutate(provider.id)}
                 >
-                  Reset circuit
+                  Reset
                 </Button>
               </div>
             ) : null}
+          </>
+        }
+        actions={
+          <>
             <Switch
               checked={provider.enabled}
               onCheckedChange={(next) => updateProvider.mutate({ id: provider.id, enabled: next })}
@@ -143,48 +137,60 @@ export default function ProviderDetailPage() {
             />
             <Button
               type="button"
-              variant="outline"
-              size="sm"
-              className="text-destructive hover:text-destructive"
+              variant="ghost"
+              size="icon"
+              className="size-8 text-muted-foreground hover:text-destructive"
+              aria-label={`Delete ${provider.name}`}
+              title="Delete provider"
               onClick={() => setDeleteOpen(true)}
             >
-              <Trash2 className="size-3.5" aria-hidden="true" />
-              Delete
+              <Trash2 className="size-4" aria-hidden="true" />
             </Button>
-          </div>
+          </>
         }
       />
-
-      {/* 三 Tab 导航 */}
-      <div className="mb-6 flex flex-wrap gap-2 border-b border-border pb-3">
-        <Button
-          type="button"
-          size="sm"
-          variant={activeTab === "basics" ? "default" : "outline"}
-          onClick={() => setTab("basics")}
-        >
-          <Pencil className="size-3.5" aria-hidden="true" />
-          Basics &amp; Models
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant={activeTab === "advanced" ? "default" : "outline"}
-          onClick={() => setTab("advanced")}
-        >
-          <SlidersHorizontal className="size-3.5" aria-hidden="true" />
-          Routing, GeoIP &amp; Advanced
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant={activeTab === "test" ? "default" : "outline"}
-          onClick={() => setTab("test")}
-        >
-          <Zap className="size-3.5" aria-hidden="true" />
-          Diagnostics &amp; Test
-        </Button>
+      {/* Flush sub-header tab bar */}
+      <div className="border-b border-border bg-card/40 px-4 md:px-6">
+        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2">
+          <div role="tablist" aria-label="Provider sections" className="flex items-center gap-1">
+            {(
+              [
+                { id: "basics", label: "Basics & models", icon: Pencil },
+                { id: "advanced", label: "Routing & advanced", icon: SlidersHorizontal },
+                { id: "test", label: "Diagnostics", icon: Zap },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => setTab(tab.id)}
+                  className={`-mb-px inline-flex items-center gap-1.5 border-b px-3 py-2.5 text-xs font-medium transition-colors ${
+                    isActive
+                      ? "border-primary text-foreground"
+                      : "border-transparent text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Icon className="size-3.5" aria-hidden="true" />
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+          <code
+            className="hidden max-w-sm truncate font-mono text-xs text-muted-foreground md:inline"
+            title={provider.baseUrl}
+          >
+            {provider.baseUrl}
+          </code>
+        </div>
       </div>
+
+      <PageContainer>
 
       {activeTab === "basics" ? (
         <BasicsTab key={`basics-${provider.id}`} provider={provider} />
@@ -194,15 +200,15 @@ export default function ProviderDetailPage() {
         <ProviderDiagnosticsPanel provider={provider} active={activeTab === "test"} />
       )}
 
-      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen} title="Delete provider">
-        <div className="space-y-4">
-          <p className="text-sm text-muted-foreground">
-            Delete provider <strong>{provider.name}</strong>? Requests referencing its models will
-            fail until the models are re-routed.
-          </p>
-          <div className="flex justify-end gap-2">
+      <Dialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="Delete provider"
+        footer={
+          <>
             <Button
               variant="outline"
+              size="sm"
               onClick={() => setDeleteOpen(false)}
               disabled={deleteProvider.isPending}
             >
@@ -210,6 +216,7 @@ export default function ProviderDetailPage() {
             </Button>
             <Button
               variant="destructive"
+              size="sm"
               disabled={deleteProvider.isPending}
               onClick={async () => {
                 await deleteProvider.mutateAsync(provider.id);
@@ -218,35 +225,30 @@ export default function ProviderDetailPage() {
             >
               {deleteProvider.isPending ? "Deleting…" : "Delete"}
             </Button>
-          </div>
-        </div>
+          </>
+        }
+      >
+        <p className="text-sm text-muted-foreground">
+          Delete provider <strong className="text-foreground">{provider.name}</strong>? Requests
+          referencing its models will fail until re-routed.
+        </p>
       </Dialog>
-    </PageContainer>
+      </PageContainer>
+    </div>
   );
 }
 
 function BasicsTab({ provider }: { provider: ProviderResponse }) {
   const updateProvider = useUpdateProvider();
-  const fetchModels = useFetchProviderModels();
 
   const [form, setForm] = useState<ProviderFormState>(() => providerToForm(provider));
   const [errors, setErrors] = useState<FieldErrors>({});
   const [editingKey, setEditingKey] = useState(false);
   const [savedBanner, setSavedBanner] = useState(false);
-  const [fetchedModels, setFetchedModels] = useState<string[]>([]);
 
   const patch = (next: Partial<ProviderFormState>) => {
     setSavedBanner(false);
     setForm((prev) => ({ ...prev, ...next }));
-  };
-
-  const handleFetchModels = async () => {
-    try {
-      const res = await fetchModels.mutateAsync(provider.id);
-      setFetchedModels(res.models.slice(0, 40));
-    } catch {
-      // 错误展示在下方
-    }
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -264,36 +266,20 @@ function BasicsTab({ provider }: { provider: ProviderResponse }) {
       setForm((prev) => ({ ...prev, apiKey: "", clearProtocols: false }));
       setSavedBanner(true);
     } catch {
-      // 错误由 FormError 展示
+      // Displayed via FormError
     }
   };
 
   return (
     <Card>
-      <CardHeader className="flex-row flex-wrap items-start justify-between gap-3 space-y-0">
-        <div>
-          <CardTitle>Basics &amp; Model Mappings</CardTitle>
-          <CardDescription>
-            Update endpoint URL, credentials, protocol faces, and model mappings. Only basics fields
-            are submitted.
-          </CardDescription>
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={fetchModels.isPending}
-          onClick={() => void handleFetchModels()}
-        >
-          <Download className="size-3.5" aria-hidden="true" />
-          {fetchModels.isPending ? "Fetching…" : "Fetch upstream /models"}
-        </Button>
+      <CardHeader>
+        <CardTitle>Connection &amp; models</CardTitle>
       </CardHeader>
       <CardContent>
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-          <FormError message={updateProvider.error?.message ?? fetchModels.error?.message} />
+          <FormError message={updateProvider.error?.message} />
           {savedBanner ? (
-            <p className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+            <p className="rounded-md border border-success/30 bg-success/10 px-3 py-2 text-xs text-success">
               Basics saved.
             </p>
           ) : null}
@@ -301,6 +287,7 @@ function BasicsTab({ provider }: { provider: ProviderResponse }) {
             value={form}
             onChange={patch}
             errors={errors}
+            providerId={provider.id}
             apiKeyMode={
               editingKey
                 ? {
@@ -317,7 +304,6 @@ function BasicsTab({ provider }: { provider: ProviderResponse }) {
                   }
             }
             editing={true}
-            suggestedModels={fetchedModels.length > 0 ? fetchedModels : undefined}
           />
           <div className="flex justify-end pt-2">
             <Button type="submit" disabled={updateProvider.isPending}>

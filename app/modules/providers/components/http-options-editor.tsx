@@ -139,16 +139,16 @@ export function HttpOptionsEditor({ value, onChange, error }: HttpOptionsEditorP
               <option value="spoof">spoof — send custom region/IP identity headers</option>
             </Select>
             {geo.mode === "spoof" ? (
-              <div className="space-y-2 rounded border border-border/70 bg-muted/20 p-2">
+              <div className="space-y-2 rounded-sm border border-border/70 bg-muted/20 p-2">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-muted-foreground">Region preset:</span>
+                  <span className="text-xs text-muted-foreground">Region preset:</span>
                   {Object.keys(GEO_PRESETS).map((code) => (
                     <Button
                       key={code}
                       type="button"
                       size="sm"
                       variant={geo.country === code ? "default" : "outline"}
-                      className="h-6 px-2 text-[11px]"
+                      className="h-6 px-2 text-xs"
                       onClick={() => patchGeo({ mode: "spoof", ...GEO_PRESETS[code] })}
                     >
                       {code}
@@ -157,7 +157,7 @@ export function HttpOptionsEditor({ value, onChange, error }: HttpOptionsEditorP
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div className="space-y-1">
-                    <Label htmlFor="geo-country" className="text-[11px]">
+                    <Label htmlFor="geo-country" className="text-xs">
                       Country (ISO-2)
                     </Label>
                     <Input
@@ -170,7 +170,7 @@ export function HttpOptionsEditor({ value, onChange, error }: HttpOptionsEditorP
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label htmlFor="geo-ip" className="text-[11px]">
+                    <Label htmlFor="geo-ip" className="text-xs">
                       Spoofed IP (X-Forwarded-For)
                     </Label>
                     <Input
@@ -183,7 +183,7 @@ export function HttpOptionsEditor({ value, onChange, error }: HttpOptionsEditorP
                   </div>
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="geo-lang" className="text-[11px]">
+                  <Label htmlFor="geo-lang" className="text-xs">
                     Accept-Language
                   </Label>
                   <Input
@@ -204,7 +204,7 @@ export function HttpOptionsEditor({ value, onChange, error }: HttpOptionsEditorP
                 </label>
               </div>
             ) : null}
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               Note: Cloudflare Workers edge runtime controls TCP egress IP and overwrites{" "}
               <code>CF-Connecting-IP</code> / <code>CF-IPCountry</code> on Cloudflare-proxied
               upstreams; application-level spoofing applies to standard proxy headers.
