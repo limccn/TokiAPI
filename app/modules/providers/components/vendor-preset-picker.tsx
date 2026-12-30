@@ -10,8 +10,9 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import type { ProviderPresetArchive } from "../types";
 import { expandPresetTemplate, presetToFormFill, type ProviderFormState } from "../form";
+import { VendorIcon } from "./vendor-icon";
 
-type CategoryTab = "all" | "global" | "aggregator" | "china" | "fallback";
+type CategoryTab = "all" | "global" | "aggregator" | "china" | "fallback" | "custom";
 
 const CATEGORY_TABS: Array<{ id: CategoryTab; label: string }> = [
   { id: "all", label: "All" },
@@ -19,6 +20,7 @@ const CATEGORY_TABS: Array<{ id: CategoryTab; label: string }> = [
   { id: "aggregator", label: "Aggregator" },
   { id: "china", label: "China" },
   { id: "fallback", label: "Fallback" },
+  { id: "custom", label: "Custom / Self-host" },
 ];
 
 const AUTH_MODE_LABELS: Record<string, string> = {
@@ -99,9 +101,8 @@ export function VendorPresetPicker({
 
   return (
     <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Label className="text-sm font-medium">Vendor template</Label>
-        {selectedPreset ? (
+      {selectedPreset ? (
+        <div className="flex justify-end">
           <Button
             type="button"
             variant="ghost"
@@ -114,8 +115,8 @@ export function VendorPresetPicker({
           >
             Clear selection
           </Button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap gap-1">
@@ -171,8 +172,16 @@ export function VendorPresetPicker({
                     : "border-border bg-background hover:border-primary/50 hover:bg-muted/40"
               }`}
             >
-              <div className="flex w-full items-center justify-between gap-1">
-                <span className="truncate font-medium">{preset.label}</span>
+              <div className="flex w-full items-center justify-between gap-1.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <VendorIcon
+                    vendor={preset.vendor}
+                    preset={preset.id}
+                    baseUrl={preset.baseUrl}
+                    type={preset.providerType}
+                  />
+                  <span className="truncate font-medium">{preset.label}</span>
+                </div>
                 {isPlanned ? (
                   <Badge variant="muted" className="shrink-0 text-xs">
                     Phase 2
@@ -183,7 +192,7 @@ export function VendorPresetPicker({
                   </Badge>
                 ) : null}
               </div>
-              <div className="flex flex-wrap items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1 pl-8">
                 <Badge variant="outline" className="text-xs">
                   {AUTH_MODE_LABELS[preset.authMode] ?? preset.authMode}
                 </Badge>
@@ -196,6 +205,36 @@ export function VendorPresetPicker({
             </button>
           );
         })}
+
+        {/* 其他上游（自定义 OpenAI / Anthropic / Gemini / 私有部署） */}
+        {category === "all" || category === "custom" ? (
+          <button
+            type="button"
+            onClick={() => {
+              setTemplateValues({});
+              onApply(
+                {
+                  preset: "",
+                  type: "custom",
+                  baseUrl: "",
+                  authMode: "api_key",
+                  protocolsText: JSON.stringify({ chat: { policy: "verbatim" } }, null, 2),
+                },
+                null,
+              );
+            }}
+            className={`flex flex-col items-start gap-1 rounded-md border border-dashed px-2.5 py-2 text-left text-xs transition-colors ${
+              selectedPresetId === ""
+                ? "border-primary bg-primary/5"
+                : "border-border bg-background hover:border-primary/50 hover:bg-muted/40"
+            }`}
+          >
+            <div className="flex w-full items-center gap-2">
+              <VendorIcon vendor="other" />
+              <span className="font-medium">Custom / Self-host</span>
+            </div>
+          </button>
+        ) : null}
       </div>
 
       {selectedPreset?.templateFields && selectedPreset.templateFields.length > 0 ? (
@@ -240,15 +279,6 @@ export function VendorPresetPicker({
           <span>{selectedPreset.riskNotice}</span>
         </div>
       ) : null}
-
-      {selectedPreset?.notes ? (
-        <p className="text-xs text-muted-foreground">{selectedPreset.notes}</p>
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          Selecting a vendor prefills type, base URL, protocol faces, and timeout. Everything stays
-          editable.
-        </p>
-      )}
     </div>
   );
 }

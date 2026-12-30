@@ -212,4 +212,86 @@ describe("POST /api/providers/:id/credits", () => {
       supported: false,
     });
   });
+
+  it("b.ai 积分余额按 1,000,000 credits = $1 USD 换算，支持 /v1/balance 404 回退 /balance", async () => {
+    const cookie = await setupAdminCookie("credits-bai");
+    const baiId = await insertProvider({
+      type: "custom",
+      baseUrl: "https://api.b.ai/v1",
+      apiKey: "sk-bai-test",
+      protocols: JSON.stringify({ chat: { policy: "verbatim" } }),
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "https://api.b.ai/v1/balance") {
+          return new Response("not found", { status: 404 });
+        }
+        if (url === "https://api.b.ai/balance") {
+          return Response.json({ data: { personal_balance: 12_345_600 } });
+        }
+        return new Response("unexpected", { status: 500 });
+      }),
+    );
+
+    const res = await selfFetch(`http://localhost/api/providers/${baiId}/credits`, {
+      method: "POST",
+      headers: { Cookie: cookie },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      success: true,
+      supported: true,
+      vendor: "b.ai",
+      ok: true,
+      currency: "USD",
+      balance: 12.3456,
+      details: "Raw: 12,345,600 credits (1,000,000 = $1)",
+    });
+  });
+
+  it("Gemini 原生生图模型走 :generateContent + responseModalities=['IMAGE']，imagen-* 走 :predict", async () => {
+    const cookie = await setupAdminCookie("gemini-image");
+    const gemId = await insertProvider({
+      type: "gemini",
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      apiKey: "AIza-gem-img",
+    });
+
+    const seen: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        seen.push({
+          url: String(input),
+          body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+        });
+        return Response.json({ ok: true });
+      }),
+    );
+
+    const nativeRes = await selfFetch(`http://localhost/api/providers/${gemId}/test`, {
+      method: "POST",
+      headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "gemini-2.5-flash-image", category: "image" }),
+    });
+    expect(nativeRes.status).toBe(200);
+
+    const imagenRes = await selfFetch(`http://localhost/api/providers/${gemId}/test`, {
+      method: "POST",
+      headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "imagen-3.0-generate-002", category: "image" }),
+    });
+    expect(imagenRes.status).toBe(200);
+
+    expect(seen[0]?.url).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent",
+    );
+    expect(seen[0]?.body["generationConfig"]).toEqual({ responseModalities: ["IMAGE"] });
+    expect(seen[1]?.url).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict",
+    );
+  });
 });

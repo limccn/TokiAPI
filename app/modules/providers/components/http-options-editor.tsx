@@ -200,15 +200,10 @@ export function HttpOptionsEditor({ value, onChange, error }: HttpOptionsEditorP
                     checked={geo.overrideCfHeaders === true}
                     onChange={(e) => patchGeo({ overrideCfHeaders: e.target.checked })}
                   />
-                  <span>Also send CF-IPCountry header (effective for non-Cloudflare upstreams)</span>
+                  <span>Send CF-IPCountry header</span>
                 </label>
               </div>
             ) : null}
-            <p className="text-xs text-muted-foreground">
-              Note: Cloudflare Workers edge runtime controls TCP egress IP and overwrites{" "}
-              <code>CF-Connecting-IP</code> / <code>CF-IPCountry</code> on Cloudflare-proxied
-              upstreams; application-level spoofing applies to standard proxy headers.
-            </p>
           </div>
 
           <div className="space-y-1.5">
@@ -227,10 +222,6 @@ export function HttpOptionsEditor({ value, onChange, error }: HttpOptionsEditorP
       )}
 
       {error ? <p className="text-xs text-destructive">{error}</p> : null}
-      <p className="text-xs text-muted-foreground">
-        Stored custom header values are masked — switch to Raw JSON only when replacing headers or
-        body overrides; leave empty to keep existing encrypted values.
-      </p>
     </div>
   );
 }

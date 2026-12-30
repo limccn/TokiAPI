@@ -6,7 +6,7 @@ import { PageContainer } from "@/components/layout/page-container";
 import { HeaderPill, WorkbenchHeader } from "@/components/layout/workbench-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { EmptyState, ErrorState } from "@/components/ui/states";
 import { Switch } from "@/components/ui/switch";
@@ -28,6 +28,7 @@ import {
   ProviderBasicsFields,
 } from "@/modules/providers/components/provider-fields";
 import { ProviderDiagnosticsPanel } from "@/modules/providers/components/provider-diagnostics-panel";
+import { VendorIcon } from "@/modules/providers/components/vendor-icon";
 
 type DetailTab = "basics" | "advanced" | "test";
 
@@ -106,6 +107,12 @@ export default function ProviderDetailPage() {
         backLabel="Back to Providers"
         badge={
           <>
+            <VendorIcon
+              preset={provider.preset}
+              baseUrl={provider.baseUrl}
+              type={provider.type}
+              size="sm"
+            />
             <Badge variant="outline">{provider.type}</Badge>
             {provider.preset ? <Badge variant="muted">{provider.preset}</Badge> : null}
             <HeaderPill>
@@ -347,11 +354,7 @@ function AdvancedTab({ provider }: { provider: ProviderResponse }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Routing, Outbound GeoIP &amp; Advanced Options</CardTitle>
-        <CardDescription>
-          Configure priority tier, route group, outbound GeoIP/identity headers, and timeout. Only
-          advanced fields are submitted.
-        </CardDescription>
+        <CardTitle>Routing &amp; advanced</CardTitle>
       </CardHeader>
       <CardContent>
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>

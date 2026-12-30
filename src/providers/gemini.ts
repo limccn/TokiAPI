@@ -174,11 +174,21 @@ function convertMessages(
           if (typeof fn?.["name"] !== "string") {
             continue;
           }
+          const extraContent = asObject(tc?.["extra_content"]);
+          const googleExtra = asObject(extraContent?.["google"]);
+          const thoughtSignature =
+            typeof tc?.["thought_signature"] === "string" && tc["thought_signature"].length > 0
+              ? tc["thought_signature"]
+              : typeof googleExtra?.["thought_signature"] === "string" &&
+                  googleExtra["thought_signature"].length > 0
+                ? googleExtra["thought_signature"]
+                : "skip_thought_signature_validator";
           parts.push({
             functionCall: {
               name: fn["name"],
               args: parseJsonObjectSafe(fn["arguments"]),
             },
+            thoughtSignature,
           });
         }
       }

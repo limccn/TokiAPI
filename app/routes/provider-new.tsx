@@ -46,6 +46,8 @@ const ADVANCED_ERROR_KEYS = new Set([
   "priority",
   "routeGroup",
   "weight",
+  "authMode",
+  "apiKeysPool",
   "upstreamTimeoutMs",
   "httpOptionsText",
   "thinkingMode",
@@ -215,15 +217,31 @@ export default function ProviderNewPage() {
                     ) : null}
                   </div>
                   <div className="flex items-center gap-2">
-                    {step < 3 ? (
+                    {step === 1 ? (
                       <Button
                         type="button"
                         size="sm"
-                        onClick={() => setStep((s) => (s < 3 ? ((s + 1) as WizardStep) : s))}
+                        onClick={() => setStep(2)}
                       >
                         Next
                         <ArrowRight className="size-3.5" aria-hidden="true" />
                       </Button>
+                    ) : step === 2 ? (
+                      <>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setStep(3)}
+                          disabled={isBusy}
+                        >
+                          Advanced
+                          <ArrowRight className="size-3.5" aria-hidden="true" />
+                        </Button>
+                        <Button type="submit" size="sm" disabled={isBusy}>
+                          {isBusy ? "Creating…" : "Create provider"}
+                        </Button>
+                      </>
                     ) : (
                       <Button type="submit" size="sm" disabled={isBusy}>
                         {isBusy ? "Creating…" : "Create provider"}

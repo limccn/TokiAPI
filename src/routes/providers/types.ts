@@ -21,6 +21,19 @@ export const providerWeightSchema = z.number().int().min(1).max(1000);
 /** 优先级梯队（Wave 5）：-1000..1000，默认 0；数值越大越优先。 */
 export const providerPrioritySchema = z.number().int().min(-1000).max(1000);
 
+/** 认证模式（Wave 3 Phase 2）：默认 "api_key"。 */
+export const providerAuthModeSchema = z.enum([
+  "api_key",
+  "subscription_key",
+  "copilot_oauth",
+  "oauth_passthrough",
+]);
+
+/** 单渠道多 Key 池（Wave 5 Batch C）：最多 50 个非空密钥。 */
+export const apiKeysPoolSchema = z
+  .array(z.string().min(1).max(1000))
+  .max(50);
+
 /** 路由分组（Wave 5）：默认 "default"。 */
 export const providerRouteGroupSchema = z
   .string()
@@ -158,6 +171,8 @@ export const createProviderInputSchema = z
     weight: providerWeightSchema.default(1),
     priority: providerPrioritySchema.default(0),
     routeGroup: providerRouteGroupSchema.default("default"),
+    authMode: providerAuthModeSchema.default("api_key"),
+    apiKeysPool: apiKeysPoolSchema.optional(),
     httpOptions: httpOptionsSchema.optional(),
     thinkingMode: thinkingModeSchema.optional(),
     reasoningRoundtrip: reasoningRoundtripSchema.optional(),
@@ -187,6 +202,9 @@ export const updateProviderInputSchema = z
     weight: providerWeightSchema.optional(),
     priority: providerPrioritySchema.optional(),
     routeGroup: providerRouteGroupSchema.optional(),
+    authMode: providerAuthModeSchema.optional(),
+    // 显式传 null 或 [] = 清空多 Key 池（回退单 apiKey）；省略 = 不改动
+    apiKeysPool: apiKeysPoolSchema.nullable().optional(),
     // 更新时整体替换（省略保持原密文，与 apiKey 语义一致）
     httpOptions: httpOptionsSchema.optional(),
     // 显式传 null = 重置为不映射（H3；省略 = 不改动）
@@ -233,6 +251,9 @@ export const providerResponseSchema = z.object({
   weight: z.number().int().min(1).max(1000),
   priority: z.number().int().min(-1000).max(1000),
   routeGroup: z.string(),
+  authMode: providerAuthModeSchema,
+  /** 多 Key 池数量（仅返回计数，明文永不下发）。 */
+  apiKeysPoolCount: z.number().int().min(0),
   enabled: z.boolean(),
   // 思考模式（R2）：null ≡ auto（adaptive 线优先）
   thinkingMode: z.enum(["adaptive", "budget", "off"]).nullable(),
@@ -426,6 +447,7 @@ export const declareEndpointOutputSchema = z.object({
 export type ProviderType = z.infer<typeof providerTypeSchema>;
 export type ProviderProtocols = z.infer<typeof providerProtocolsSchema>;
 export type ProviderPresetArchive = z.infer<typeof providerPresetArchiveSchema>;
+export type ProviderAuthMode = z.infer<typeof providerAuthModeSchema>;
 export type ThinkingMode = z.infer<typeof thinkingModeSchema>;
 export type CreateProviderInput = z.infer<typeof createProviderInputSchema>;
 export type UpdateProviderInput = z.infer<typeof updateProviderInputSchema>;

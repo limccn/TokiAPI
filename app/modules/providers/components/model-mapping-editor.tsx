@@ -9,7 +9,6 @@ import {
   Download,
   List,
   Loader2,
-  Pencil,
   Plus,
   Search,
   Sparkles,
@@ -154,7 +153,6 @@ export function ModelMappingEditor({
   value,
   onChange,
   error,
-  editing,
   providerId,
   previewConfig,
   suggestedModels,
@@ -504,11 +502,7 @@ export function ModelMappingEditor({
             </div>
           ) : null}
 
-          {rows.length === 0 ? (
-            <p className="py-2 text-center text-xs text-muted-foreground">
-              Click a tag above or add a row to map models.
-            </p>
-          ) : (
+          {rows.length === 0 ? null : (
             rows.map((row, idx) => (
               <div
                 key={idx}
@@ -555,20 +549,11 @@ export function ModelMappingEditor({
               <Plus className="size-3.5" aria-hidden="true" />
               Add row
             </Button>
-            {rows.length > 0 ? (
-              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                <Pencil className="size-3" aria-hidden="true" />
-                Pick from dropdown or choose Custom ID
-              </span>
-            ) : null}
           </div>
         </div>
       )}
 
       {error ? <p className="text-xs text-destructive">{error}</p> : null}
-      {editing ? (
-        <p className="text-xs text-muted-foreground">Leave empty to keep the current mapping.</p>
-      ) : null}
     </div>
   );
 }

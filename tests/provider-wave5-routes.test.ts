@@ -128,7 +128,7 @@ describe("POST /api/providers/:id/fetch-models", () => {
       headers: { Cookie: cookie },
     });
     expect(res.status).toBe(200);
-    expect(seenUrl).toBe("https://generativelanguage.googleapis.com/v1beta/models");
+    expect(seenUrl).toBe("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000");
     expect(seenKey).toBe("AIza-gemini-key");
     const body = (await res.json()) as { success: boolean; models: string[] };
     expect(body).toEqual({ success: true, models: ["gemini-2.5-flash", "gemini-2.5-pro"] });

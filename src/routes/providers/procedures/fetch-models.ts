@@ -61,7 +61,9 @@ async function fetchModelsFromUpstream(params: {
     ? base.endsWith("/v1")
       ? `${base}/models`
       : `${base}/v1/models`
-    : `${base}/models`;
+    : isGemini
+      ? `${base}/models?pageSize=1000`
+      : `${base}/models`;
 
   const defaultHeaders: Record<string, string> = isAnthropic
     ? { "x-api-key": params.apiKey, "anthropic-version": "2023-06-01" }

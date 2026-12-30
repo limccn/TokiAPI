@@ -2,6 +2,7 @@
 import type {
   ProviderResponse,
   ProviderType,
+  ProviderAuthMode,
   CreateProviderInput,
   UpdateProviderInput,
   ThinkingMode,
@@ -22,6 +23,7 @@ import type {
 export type {
   ProviderResponse,
   ProviderType,
+  ProviderAuthMode,
   CreateProviderInput,
   UpdateProviderInput,
   ThinkingMode,

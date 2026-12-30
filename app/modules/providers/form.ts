@@ -13,10 +13,11 @@
 import { z } from "zod";
 import {
   httpOptionsSchema,
+  providerAuthModeSchema,
   providerPresetSchema,
   providerProtocolsSchema,
 } from "../../../src/routes/providers/types";
-import type { ProviderPresetArchive } from "./types";
+import type { ProviderAuthMode, ProviderPresetArchive } from "./types";
 import type { ProviderResponse, ProviderType, ThinkingMode } from "./types";
 
 // ============= 单个字段的规则（三处入口共用）=============
@@ -236,6 +237,9 @@ export interface ProviderFormState {
   weight: number;
   priority: number;
   routeGroup: string;
+  authMode: ProviderAuthMode;
+  /** 单渠道多 Key 池（每行一个，新建/编辑留空 = 不改动或未配置）。 */
+  apiKeysPoolText: string;
   thinkingMode: ThinkingMode;
   reasoningRoundtrip: boolean;
   upstreamTimeoutMs: string;
@@ -255,6 +259,8 @@ export function emptyProviderForm(): ProviderFormState {
     weight: 1,
     priority: 0,
     routeGroup: "default",
+    authMode: "api_key",
+    apiKeysPoolText: "",
     thinkingMode: null,
     reasoningRoundtrip: false,
     upstreamTimeoutMs: "",
@@ -278,6 +284,8 @@ export function providerToForm(provider: ProviderResponse): ProviderFormState {
     weight: provider.weight,
     priority: provider.priority ?? 0,
     routeGroup: provider.routeGroup ?? "default",
+    authMode: provider.authMode ?? "api_key",
+    apiKeysPoolText: "",
     thinkingMode: provider.thinkingMode,
     reasoningRoundtrip: provider.reasoningRoundtrip,
     upstreamTimeoutMs: provider.upstreamTimeoutMs?.toString() ?? "",
@@ -294,12 +302,19 @@ export function providerToForm(provider: ProviderResponse): ProviderFormState {
  */
 export function presetToFormFill(preset: ProviderPresetArchive): Partial<ProviderFormState> {
   const targetType = preset.providerType ?? "custom";
+  const authMode: ProviderAuthMode =
+    preset.authMode === "copilot_oauth" ||
+    preset.authMode === "subscription_key" ||
+    preset.authMode === "oauth_passthrough"
+      ? preset.authMode
+      : "api_key";
   if (targetType === "gemini") {
     return {
       type: "gemini",
       baseUrl: preset.baseUrl,
       protocolsText: "",
       upstreamTimeoutMs: String(preset.suggestedTimeoutMs),
+      authMode,
       preset: preset.id,
     };
   }
@@ -319,6 +334,7 @@ export function presetToFormFill(preset: ProviderPresetArchive): Partial<Provide
     baseUrl: preset.baseUrl,
     protocolsText: targetType === "custom" && hasFaces ? JSON.stringify(faces, null, 2) : "",
     upstreamTimeoutMs: String(preset.suggestedTimeoutMs),
+    authMode,
     preset: preset.id,
   };
 }
@@ -380,6 +396,8 @@ export const providerCreateFormSchema = z.object({
   weight: weightField,
   priority: priorityField,
   routeGroup: routeGroupField,
+  authMode: providerAuthModeSchema,
+  apiKeysPool: z.array(z.string().min(1).max(1000)).max(50).optional(),
   thinkingMode: thinkingModeField,
   reasoningRoundtrip: reasoningRoundtripField,
   upstreamTimeoutMs: upstreamTimeoutMsField,
@@ -407,6 +425,8 @@ export const providerAdvancedUpdateSchema = z.object({
   weight: weightField,
   priority: priorityField,
   routeGroup: routeGroupField,
+  authMode: providerAuthModeSchema,
+  apiKeysPool: z.array(z.string().min(1).max(1000)).max(50).optional(),
   thinkingMode: thinkingModeField,
   reasoningRoundtrip: reasoningRoundtripField,
   upstreamTimeoutMs: upstreamTimeoutMsField,
@@ -488,6 +508,15 @@ export function parseCreateForm(
     weight: form.weight,
     priority: form.priority,
     routeGroup: form.routeGroup,
+    authMode: form.authMode,
+    ...(form.apiKeysPoolText.trim().length > 0
+      ? {
+          apiKeysPool: form.apiKeysPoolText
+            .split("\n")
+            .map((l) => l.trim())
+            .filter((l) => l.length > 0),
+        }
+      : {}),
     thinkingMode: form.thinkingMode,
     reasoningRoundtrip: form.reasoningRoundtrip,
     upstreamTimeoutMs: form.upstreamTimeoutMs,
@@ -538,6 +567,15 @@ export function parseAdvancedUpdate(
     weight: form.weight,
     priority: form.priority,
     routeGroup: form.routeGroup,
+    authMode: form.authMode,
+    ...(form.apiKeysPoolText.trim().length > 0
+      ? {
+          apiKeysPool: form.apiKeysPoolText
+            .split("\n")
+            .map((l) => l.trim())
+            .filter((l) => l.length > 0),
+        }
+      : {}),
     thinkingMode: form.thinkingMode,
     reasoningRoundtrip: form.reasoningRoundtrip,
     upstreamTimeoutMs: form.upstreamTimeoutMs,

@@ -49,6 +49,8 @@ import {
 } from "../../providers/forward-headers";
 import type { Logger } from "../../lib/logger";
 import { decryptSecret } from "../../lib/security";
+import { resolveUpstreamCredential } from "../../providers/auth";
+import { redactSecretsInBody } from "../../lib/redact";
 import {
   maskModelInData,
   maskModelInErrorMessage,
@@ -201,6 +203,10 @@ export interface ResolvedProvider {
   type: string;
   baseUrl: string;
   apiKeyEnc: string;
+  /** 认证模式（Wave 3 Phase 2：api_key | subscription_key | copilot_oauth | oauth_passthrough）。 */
+  authMode: string;
+  /** 单渠道多 Key 加密池（Wave 5 Batch C，NULL ≡ 单 apiKeyEnc）。 */
+  apiKeysPoolEnc: string | null;
   /** 高级 HTTP 选项密文（NULL ≡ 未配置）。 */
   httpOptionsEnc: string | null;
   models: Record<string, string>;
@@ -292,6 +298,8 @@ export async function resolveCandidates(
           type: row.type,
           baseUrl: row.baseUrl,
           apiKeyEnc: row.apiKeyEnc,
+          authMode: typeof row.authMode === "string" && row.authMode.length > 0 ? row.authMode : "api_key",
+          apiKeysPoolEnc: row.apiKeysPoolEnc ?? null,
           httpOptionsEnc: row.httpOptionsEnc,
           models,
           weight: typeof row.weight === "number" && row.weight >= 1 ? row.weight : 1,
@@ -821,10 +829,19 @@ export function proxyRouteWithOptions(
           endpoint.dialect === dialectForFace(inboundFace);
         activeVerbatim = useVerbatim;
 
-        // 解密上游密钥（仅请求内存中使用）
+        // 解析上游凭据（Wave 3 Phase 2 + Wave 5 Batch C：单 Key / 多 Key 池 / GitHub Copilot OAuth 换票）
         let upstreamKey: string;
         try {
-          upstreamKey = await decryptSecret(cand.apiKeyEnc, c.env.GATEWAY_SECRET_KEY);
+          const cred = await resolveUpstreamCredential({
+            providerId: cand.providerId,
+            authMode: cand.authMode,
+            apiKeyEnc: cand.apiKeyEnc,
+            apiKeysPoolEnc: cand.apiKeysPoolEnc,
+            secretKey: c.env.GATEWAY_SECRET_KEY,
+            kv: c.env.CACHE_KV,
+            affinitySeed: auth.key.id,
+          });
+          upstreamKey = cred.apiKey;
         } catch (error) {
           if (error instanceof Error) {
             logger.error("provider_key_decrypt_failed", {
@@ -910,10 +927,17 @@ export function proxyRouteWithOptions(
           if (incomingMeta !== undefined) {
             internalReq.incomingMeta = incomingMeta;
           }
+          // Wave 5 Batch C（Magpie 特色）：按 API Key 可选开启出站高置信度密钥脱敏
+          const shouldRedact =
+            (auth.key as { redactSecrets?: boolean }).redactSecrets === true;
+          const safeRawBody = shouldRedact ? redactSecretsInBody(rawBody).body : rawBody;
+          if (shouldRedact && !useVerbatim) {
+            internalReq.body = redactSecretsInBody(internalReq.body).body;
+          }
           // D2 分派（批次 3）：verbatim ⇒ 开集体 + 7 项注入（verbatimRequest，URL = 该面端点）；
           // convert ⇒ adapter.buildRequest 现路径逐字节不变（design §4.2）。
           upstreamReq = useVerbatim
-            ? verbatimRequest(rawBody, endpoint, cfg, internalReq.anthropicBeta, incomingMeta)
+            ? verbatimRequest(safeRawBody, endpoint, cfg, internalReq.anthropicBeta, incomingMeta)
             : adapter.buildRequest(internalReq, cfg);
         } catch (error) {
           if (error instanceof AdapterError) {

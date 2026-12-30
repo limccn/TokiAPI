@@ -134,6 +134,13 @@
       "when": 1798525255246,
       "tag": "0018_acoustic_sasquatch",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1798610213767,
+      "tag": "0019_cultured_kabuki",
+      "breakpoints": true
     }
   ]
 }

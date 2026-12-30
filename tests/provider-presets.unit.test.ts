@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { PROVIDER_PRESETS, providerPresetArchiveSchema } from "../src/providers/presets";
 import { parseResolvedEndpoints } from "../src/providers/endpoints";
 import { expandPresetTemplate, presetToFormFill } from "../app/modules/providers/form";
+import { inferVendorKey } from "../app/modules/providers/vendor-key";
 import { providerProtocolsSchema } from "../src/routes/providers/types";
 
 const LEGACY_PRESET_IDS = [
@@ -175,5 +176,33 @@ describe("preset 整表 schema 校验（design §2.4 + Wave 3 分组预设）", 
     expect(patch.protocolsText).toBe("");
     expect(patch.httpOptionsText).toContain("cf-aig-authorization");
     expect(patch.httpOptionsText).toContain("Bearer tok_secret");
+  });
+
+  it("Phase 2 Copilot 预设已就绪，主流厂商推荐模型已同步 OpenRouter 最新版本", () => {
+    const copilot = PROVIDER_PRESETS.find((p) => p.id === "github-copilot");
+    expect(copilot?.status).toBe("ready");
+    expect(copilot?.authMode).toBe("copilot_oauth");
+
+    const openrouter = PROVIDER_PRESETS.find((p) => p.id === "openrouter");
+    expect(openrouter?.suggestedModels).toContain("openai/gpt-6.3-astra");
+    expect(openrouter?.suggestedModels).toContain("anthropic/claude-sonnet-5.6");
+    expect(openrouter?.suggestedModels).toContain("google/gemini-4-neon");
+
+    const gemini = PROVIDER_PRESETS.find((p) => p.id === "gemini-api");
+    expect(gemini?.suggestedModels).toContain("gemini-4-neon");
+    expect(gemini?.suggestedModels).toContain("gemini-embedding-2");
+  });
+
+  it("inferVendorKey 覆盖主流厂商、URL 推断与兜底 other", () => {
+    expect(inferVendorKey({ preset: "gemini-api" })).toBe("google");
+    expect(inferVendorKey({ baseUrl: "https://openrouter.ai/api/v1" })).toBe("openrouter");
+    expect(inferVendorKey({ baseUrl: "https://api.b.ai/v1" })).toBe("b.ai");
+    expect(inferVendorKey({ baseUrl: "https://api.typesafe.ai/v1" })).toBe("typesafe");
+    expect(inferVendorKey({ baseUrl: "https://gateway.ai.cloudflare.com/v1/a/b/openai" })).toBe(
+      "cf-ai-gateway",
+    );
+    expect(inferVendorKey({ type: "custom", baseUrl: "https://my-local-llm.internal/v1" })).toBe(
+      "other",
+    );
   });
 });

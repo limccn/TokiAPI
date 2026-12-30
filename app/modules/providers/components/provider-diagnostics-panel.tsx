@@ -1,6 +1,6 @@
 // Provider 独立诊断与专项模型测试面板（Wave 3.5 + 12-30 升级）。
-// 上半区：Origin Ping + 可用 Credit 余额查询 + Chat Text 模型手动选/输测试；
-// 下半区：独立专项测试区（Segment 顺序：决策模型 → Embeddings 模型 → 图像生成模型[含视频切换]），全部由用户手动触发。
+// - 所有测试模型选择器改用「常用模型按钮」一键切换 + 手动输入框（移除失效的 datalist 与 mapped models 混显）；
+// - 下方专项测试区严格按分类显示专属常用模型（决策模型 / Embeddings 模型 / 图像与视频生成模型），绝不混入其他分类模型。
 import { useMemo, useState } from "react";
 import {
   CircleCheck,
@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ErrorState } from "@/components/ui/states";
@@ -23,12 +23,9 @@ import { useProviderTestRun, type CreditsState } from "../hooks/use-provider-tes
 import { useTestProvider } from "../hooks/use-test-provider";
 import {
   DECLARE_AFTER_NOTICE,
-  DECLARE_FAILED_HINT,
   DECLARE_IMPLICIT_NOTICE,
-  dialogDescription,
   PING_ROW_LABEL,
   pingStatusLabel,
-  REACHABILITY_DOCTRINE,
   SKIP_NOTICE,
 } from "../provider-test-state";
 import type {
@@ -37,6 +34,7 @@ import type {
   ProviderResponse,
   TestProviderOutput,
 } from "../types";
+import { inferVendorKey } from "./vendor-icon";
 
 export interface ProviderDiagnosticsPanelProps {
   provider: ProviderResponse;
@@ -46,15 +44,97 @@ export interface ProviderDiagnosticsPanelProps {
 type SpecializedSegment = "decision" | "embeddings" | "media";
 type MediaSubMode = "image" | "video";
 
+/** 按厂商返回该分类专属的常用测试模型列表（严格按分类隔离，绝不跨类混显，同步 OpenRouter 最新版本）。 */
+function commonChatModelsForVendor(vendorKey: string): readonly string[] {
+  switch (vendorKey) {
+    case "google":
+      return ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"];
+    case "anthropic":
+      return ["claude-sonnet-5.6", "claude-opus-5.6", "claude-haiku-5.5"];
+    case "openrouter":
+      return [
+        "openai/gpt-6.3-astra",
+        "anthropic/claude-sonnet-5.6",
+        "google/gemini-4-neon",
+        "deepseek/deepseek-v4.1-flash-1214",
+        "x-ai/grok-4.7",
+      ];
+    case "deepseek":
+      return ["deepseek-chat", "deepseek-reasoner", "deepseek-v4.1-flash-1214"];
+    case "zcode":
+      return ["glm-5.4", "glm-5.3-flash", "glm-5.3-prime"];
+    case "kimi":
+      return ["kimi-k3.2-flash", "kimi-k3.1-pro", "kimi-k3"];
+    case "minimax":
+      return ["minimax-m4", "minimax-m3.1-flash", "minimax-m3"];
+    case "xai":
+      return ["grok-4.7", "grok-4.6", "grok-4.5"];
+    default:
+      return ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra-pro"];
+  }
+}
+
+function commonSpecializedModelsForVendor(
+  vendorKey: string,
+  category: "decision" | "embeddings" | "image" | "video",
+): readonly string[] {
+  if (category === "decision") {
+    if (vendorKey === "openrouter") {
+      return ["typesafe/jev-router", "typesafe/jev-1.13"];
+    }
+    return ["jev-latest", "jev-1.14.0", "typesafe/jev-router"];
+  }
+  if (category === "embeddings") {
+    if (vendorKey === "google") {
+      return ["gemini-embedding-2", "gemini-embedding-001"];
+    }
+    if (vendorKey === "openrouter") {
+      return [
+        "google/gemini-embedding-2",
+        "openai/text-embedding-3-small",
+        "cohere/embed-5-fast",
+      ];
+    }
+    return ["text-embedding-3-small", "text-embedding-3-large"];
+  }
+  if (category === "image") {
+    if (vendorKey === "google") {
+      return ["gemini-nano-banana-3", "gemini-3.1-flash-image", "gemini-3-pro-image"];
+    }
+    if (vendorKey === "openrouter") {
+      return [
+        "google/gemini-nano-banana-3",
+        "openai/gpt-5.4-image-2",
+        "google/gemini-3.1-flash-image",
+      ];
+    }
+    return ["gpt-5.4-image-2", "gpt-image-1"];
+  }
+  // video
+  if (vendorKey === "openrouter") {
+    return ["google/gemini-omni-1.2-flash", "google/gemini-omni-1.1-flash"];
+  }
+  if (vendorKey === "google") {
+    return ["gemini-omni-1.2-flash", "veo-3.0-generate-001"];
+  }
+  return ["sora-2", "gemini-omni-1.2-flash"];
+}
+
 export function ProviderDiagnosticsPanel({ provider, active }: ProviderDiagnosticsPanelProps) {
-  const mappedModels = useMemo(
-    () => [...new Set(Object.values(provider.models).filter((m) => m.length > 0))],
-    [provider.models],
+  const vendorKey = useMemo(
+    () =>
+      inferVendorKey({
+        preset: provider.preset,
+        baseUrl: provider.baseUrl,
+        type: provider.type,
+      }),
+    [provider.preset, provider.baseUrl, provider.type],
   );
-  const defaultChatModel = mappedModels[0] ?? "";
+
+  const commonChatModels = useMemo(() => commonChatModelsForVendor(vendorKey), [vendorKey]);
+  const defaultChatModel = commonChatModels[0] ?? "";
   const [chatModel, setChatModel] = useState(defaultChatModel);
 
-  // 上半区只测 chat text 类协议面（embeddings / systemone 移至下方独立专项区）
   const { phase, credits, restart } = useProviderTestRun(active, provider.id, {
     category: "chat",
     initialModel: defaultChatModel,
@@ -72,11 +152,8 @@ export function ProviderDiagnosticsPanel({ provider, active }: ProviderDiagnosti
       {/* ========== 上半区：连通性 + 可用 Credit 余额 + Chat Text 模型测试 ========== */}
       <Card>
         <CardHeader className="space-y-3">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="space-y-1">
-              <CardTitle>Connection &amp; Chat Text Diagnostics</CardTitle>
-              <CardDescription>{dialogDescription(phase)}</CardDescription>
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <CardTitle>Connection &amp; Chat Text Diagnostics</CardTitle>
             <Button
               type="button"
               variant="outline"
@@ -89,36 +166,49 @@ export function ProviderDiagnosticsPanel({ provider, active }: ProviderDiagnosti
             </Button>
           </div>
 
-          {/* Chat Text 模型手动选择或直接输入 */}
-          <div className="flex flex-wrap items-end gap-2 rounded-md border border-border bg-muted/20 p-3">
-            <div className="min-w-56 flex-1 space-y-1">
-              <Label htmlFor="chat-probe-model" className="text-xs">
-                Chat text model (select mapped or enter any upstream model ID)
-              </Label>
-              <Input
-                id="chat-probe-model"
-                list="chat-probe-model-options"
-                className="h-8 font-mono text-xs"
-                placeholder="e.g. gpt-4o-mini / claude-sonnet-4-5 / gemini-2.5-pro"
-                value={chatModel}
-                onChange={(e) => setChatModel(e.target.value)}
-              />
-              <datalist id="chat-probe-model-options">
-                {mappedModels.map((m) => (
-                  <option key={m} value={m} />
-                ))}
-              </datalist>
+          {/* Chat Text 常用模型按钮切换 + 自由输入框 */}
+          <div className="space-y-2.5 rounded-md border border-border bg-muted/20 p-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-muted-foreground">Common chat models:</span>
+              {commonChatModels.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setChatModel(m)}
+                  className={`rounded-sm border px-2 py-0.5 font-mono text-xs transition-colors ${
+                    chatModel === m
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background text-foreground hover:border-primary/60"
+                  }`}
+                >
+                  {m}
+                </button>
+              ))}
             </div>
-            <Button
-              type="button"
-              size="sm"
-              className="h-8"
-              disabled={isBusy}
-              onClick={() => restart(chatModel)}
-            >
-              <Play className="size-3.5" aria-hidden="true" />
-              Test with model
-            </Button>
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="min-w-56 flex-1 space-y-1">
+                <Label htmlFor="chat-probe-model" className="text-xs">
+                  Model ID
+                </Label>
+                <Input
+                  id="chat-probe-model"
+                  className="h-8 font-mono text-xs"
+                  placeholder="e.g. gpt-6.3-astra / claude-sonnet-5.6 / gemini-4-neon"
+                  value={chatModel}
+                  onChange={(e) => setChatModel(e.target.value)}
+                />
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                className="h-8"
+                disabled={isBusy || chatModel.trim().length === 0}
+                onClick={() => restart(chatModel)}
+              >
+                <Play className="size-3.5" aria-hidden="true" />
+                Test with model
+              </Button>
+            </div>
           </div>
         </CardHeader>
 
@@ -143,7 +233,7 @@ export function ProviderDiagnosticsPanel({ provider, active }: ProviderDiagnosti
             </div>
           ) : phase.kind === "skipped" ? (
             <div className="space-y-3">
-              <PingCard ping={phase.ping} showDoctrine={false} />
+              <PingCard ping={phase.ping} />
               <p className="rounded-md border border-border bg-muted/30 p-3 text-sm text-muted-foreground">
                 {SKIP_NOTICE}
               </p>
@@ -153,17 +243,17 @@ export function ProviderDiagnosticsPanel({ provider, active }: ProviderDiagnosti
               <PingCard ping={phase.ping} />
               <CreditsBanner credits={credits} />
 
-              <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
                 <span>
                   <strong className="text-foreground">
                     {phase.probes.filter((p) => p.ok).length} of {phase.probes.length}
                   </strong>{" "}
-                  endpoints responded
+                  chat text endpoints responded · model{" "}
+                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                    {phase.model}
+                  </code>{" "}
+                  · timeout {Math.round(phase.timeoutMs / 1000)}s
                 </span>
-                <code className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
-                  {phase.model}
-                </code>
-                <span className="text-xs">timeout {Math.round(phase.timeoutMs / 1000)}s</span>
               </div>
 
               {provider.protocols === undefined ? (
@@ -199,43 +289,49 @@ export function ProviderDiagnosticsPanel({ provider, active }: ProviderDiagnosti
               {declare.isSuccess ? (
                 <p className="text-xs text-muted-foreground">{DECLARE_AFTER_NOTICE}</p>
               ) : null}
-
-              <p className="text-xs text-muted-foreground">
-                A failed probe does not disable the provider — it stays in rotation for real
-                traffic. Fix what the probe reports and run it again.
-              </p>
             </div>
           )}
         </CardContent>
       </Card>
 
-      {/* ========== 下半区：独立专项模型测试区（手动触发） ========== */}
-      <SpecializedModelTestSection provider={provider} mappedModels={mappedModels} />
+      {/* ========== 下半区：独立专项模型测试区（手动触发 + 分类专属常用模型按钮） ========== */}
+      <SpecializedModelTestSection provider={provider} vendorKey={vendorKey} />
     </div>
   );
 }
 
 function SpecializedModelTestSection({
   provider,
-  mappedModels,
+  vendorKey,
 }: {
   provider: ProviderResponse;
-  mappedModels: readonly string[];
+  vendorKey: string;
 }) {
   // Segment 顺序严格按：决策模型 → Embeddings 模型 → 图像生成模型（含视频生成切换）
   const [segment, setSegment] = useState<SpecializedSegment>("decision");
   const [mediaSubMode, setMediaSubMode] = useState<MediaSubMode>("image");
-  const [modelInput, setModelInput] = useState(mappedModels[0] ?? "");
+  const effectiveCategory = segment === "media" ? mediaSubMode : segment;
+
+  const categoryModels = useMemo(
+    () => commonSpecializedModelsForVendor(vendorKey, effectiveCategory),
+    [vendorKey, effectiveCategory],
+  );
+  const [modelInput, setModelInput] = useState(
+    () => commonSpecializedModelsForVendor(vendorKey, "decision")[0] ?? "",
+  );
   const [lastResult, setLastResult] = useState<TestProviderOutput | null>(null);
   const testMutation = useTestProvider();
 
-  const effectiveCategory = segment === "media" ? mediaSubMode : segment;
-
-  const placeholderByCategory: Record<string, string> = {
-    decision: "e.g. jev-latest",
-    embeddings: "e.g. text-embedding-3-small / text-embedding-004",
-    image: "e.g. gpt-image-1 / imagen-3.0-generate-002",
-    video: "e.g. sora-2 / veo-2.0-generate-001",
+  const switchCategory = (nextSegment: SpecializedSegment, nextMedia?: MediaSubMode) => {
+    const resolvedMedia = nextMedia ?? mediaSubMode;
+    const nextCat = nextSegment === "media" ? resolvedMedia : nextSegment;
+    setSegment(nextSegment);
+    if (nextMedia) {
+      setMediaSubMode(nextMedia);
+    }
+    setLastResult(null);
+    const nextDefaults = commonSpecializedModelsForVendor(vendorKey, nextCat);
+    setModelInput(nextDefaults[0] ?? "");
   };
 
   const handleRun = async () => {
@@ -259,11 +355,7 @@ function SpecializedModelTestSection({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Specialized Model Tests (Manual Trigger)</CardTitle>
-        <CardDescription>
-          Manually test non-chat model capabilities. Nothing runs automatically — pick a category
-          and model, then click Run test.
-        </CardDescription>
+        <CardTitle>Specialized Model Tests</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
         {/* Segment 控制器：严格按 决策模型 → Embeddings 模型 → 图像生成模型 排列 */}
@@ -274,22 +366,16 @@ function SpecializedModelTestSection({
               size="sm"
               variant={segment === "decision" ? "default" : "ghost"}
               className="h-7 px-3 text-xs"
-              onClick={() => {
-                setSegment("decision");
-                setLastResult(null);
-              }}
+              onClick={() => switchCategory("decision")}
             >
-              Decision
+              Decision Models
             </Button>
             <Button
               type="button"
               size="sm"
               variant={segment === "embeddings" ? "default" : "ghost"}
               className="h-7 px-3 text-xs"
-              onClick={() => {
-                setSegment("embeddings");
-                setLastResult(null);
-              }}
+              onClick={() => switchCategory("embeddings")}
             >
               Embeddings
             </Button>
@@ -298,10 +384,7 @@ function SpecializedModelTestSection({
               size="sm"
               variant={segment === "media" ? "default" : "ghost"}
               className="h-7 px-3 text-xs"
-              onClick={() => {
-                setSegment("media");
-                setLastResult(null);
-              }}
+              onClick={() => switchCategory("media")}
             >
               Image &amp; Video
             </Button>
@@ -314,47 +397,55 @@ function SpecializedModelTestSection({
                 size="sm"
                 variant={mediaSubMode === "image" ? "default" : "ghost"}
                 className="h-6 px-2.5 text-xs"
-                onClick={() => {
-                  setMediaSubMode("image");
-                  setLastResult(null);
-                }}
+                onClick={() => switchCategory("media", "image")}
               >
-                Image
+                Image Generation
               </Button>
               <Button
                 type="button"
                 size="sm"
                 variant={mediaSubMode === "video" ? "default" : "ghost"}
                 className="h-6 px-2.5 text-xs"
-                onClick={() => {
-                  setMediaSubMode("video");
-                  setLastResult(null);
-                }}
+                onClick={() => switchCategory("media", "video")}
               >
-                Video
+                Video Generation
               </Button>
             </div>
           ) : null}
         </div>
 
+        {/* 当前分类专属常用模型按钮（绝不显示其他分类模型） */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs text-muted-foreground">Presets:</span>
+          {categoryModels.map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setModelInput(m)}
+              className={`rounded-sm border px-2 py-0.5 font-mono text-xs transition-colors ${
+                modelInput === m
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-border bg-muted/40 text-foreground hover:border-primary/60"
+              }`}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+
+        {/* 手动输入 + 触发按钮 */}
         <div className="flex flex-wrap items-end gap-2">
           <div className="min-w-64 flex-1 space-y-1.5">
             <Label htmlFor="specialized-probe-model" className="text-xs">
-              Model
+              Model ID
             </Label>
             <Input
               id="specialized-probe-model"
-              list="specialized-probe-model-options"
               className="h-9 font-mono text-xs"
-              placeholder={placeholderByCategory[effectiveCategory]}
+              placeholder={categoryModels[0] ?? "Enter model ID"}
               value={modelInput}
               onChange={(e) => setModelInput(e.target.value)}
             />
-            <datalist id="specialized-probe-model-options">
-              {mappedModels.map((m) => (
-                <option key={m} value={m} />
-              ))}
-            </datalist>
           </div>
           <Button
             type="button"
@@ -369,26 +460,6 @@ function SpecializedModelTestSection({
             {testMutation.isPending ? "Testing…" : "Run test"}
           </Button>
         </div>
-
-        {mappedModels.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs text-muted-foreground">Mapped models:</span>
-            {mappedModels.slice(0, 12).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setModelInput(m)}
-                className={`rounded-sm border px-1.5 py-0.5 font-mono text-xs transition-colors ${
-                  modelInput === m
-                    ? "border-primary bg-primary/10 text-primary"
-                    : "border-border bg-muted/40 hover:border-primary/60"
-                }`}
-              >
-                {m}
-              </button>
-            ))}
-          </div>
-        ) : null}
 
         {testMutation.isError ? (
           <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
@@ -407,7 +478,7 @@ function SpecializedModelTestSection({
                   <div className="flex items-center gap-2">
                     {probe.ok ? (
                       <CircleCheck
-                        className="size-4 shrink-0 text-success"
+                        className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
                         aria-hidden="true"
                       />
                     ) : (
@@ -424,8 +495,8 @@ function SpecializedModelTestSection({
                       {lastResult.model}
                     </Badge>
                   </div>
-                  <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                    TTFB {probe.ttfbMs}ms / Total {probe.totalMs}ms
+                  <span className="font-mono text-xs text-muted-foreground">
+                    TTFB {probe.ttfbMs}ms · Total {probe.totalMs}ms
                   </span>
                 </div>
                 <p className="mt-2 break-all rounded bg-muted/40 px-2 py-1 font-mono text-xs text-muted-foreground">
@@ -477,14 +548,14 @@ function CreditsBanner({ credits }: { credits: CreditsState }) {
     );
   }
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-success/25 bg-success/10 px-3.5 py-2.5 text-xs">
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs">
       <div className="flex items-center gap-2">
         <Coins
-          className="size-4 shrink-0 text-success"
+          className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
           aria-hidden="true"
         />
         <span className="font-medium text-foreground">{data.vendor} Available Credits:</span>
-        <span className="font-mono text-sm font-semibold text-success tabular-nums">
+        <span className="font-mono text-sm font-semibold text-emerald-700 dark:text-emerald-300">
           {data.balance !== null && data.balance !== undefined
             ? `${data.currency ?? ""} ${data.balance}`
             : "N/A"}
@@ -504,19 +575,13 @@ function BusyBanner({ text }: { text: string }) {
   );
 }
 
-function PingCard({
-  ping,
-  showDoctrine = true,
-}: {
-  ping: ProviderPingResult;
-  showDoctrine?: boolean;
-}) {
+function PingCard({ ping }: { ping: ProviderPingResult }) {
   return (
     <div className="rounded-lg border border-border bg-muted/20 p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           {ping.reachable ? (
-            <Wifi className="size-4 text-success" aria-hidden="true" />
+            <Wifi className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
           ) : (
             <WifiOff className="size-4 text-destructive" aria-hidden="true" />
           )}
@@ -525,8 +590,8 @@ function PingCard({
             {pingStatusLabel(ping)}
           </Badge>
         </div>
-        <span className="font-mono text-xs text-muted-foreground tabular-nums">
-          TTFB {ping.ttfbMs}ms / Total {ping.totalMs}ms
+        <span className="font-mono text-xs text-muted-foreground">
+          TTFB {ping.ttfbMs}ms · Total {ping.totalMs}ms
         </span>
       </div>
       {ping.url ? (
@@ -534,9 +599,6 @@ function PingCard({
       ) : null}
       {ping.error ? (
         <p className="mt-1.5 break-words text-xs text-destructive">{ping.error}</p>
-      ) : null}
-      {showDoctrine ? (
-        <p className="mt-1.5 text-xs text-muted-foreground">{REACHABILITY_DOCTRINE}</p>
       ) : null}
     </div>
   );
@@ -559,7 +621,7 @@ function ProbeCard({
         <div className="flex items-center gap-2">
           {probe.ok ? (
             <CircleCheck
-              className="size-4 shrink-0 text-success"
+              className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
               aria-hidden="true"
             />
           ) : (
@@ -572,8 +634,8 @@ function ProbeCard({
           {declared ? <Badge variant="outline">declared</Badge> : null}
         </div>
         <div className="flex items-center gap-3">
-          <span className="font-mono text-xs text-muted-foreground tabular-nums">
-            TTFB {probe.ttfbMs}ms / Total {probe.totalMs}ms
+          <span className="font-mono text-xs text-muted-foreground">
+            TTFB {probe.ttfbMs}ms · Total {probe.totalMs}ms
           </span>
           <Button
             type="button"
@@ -592,9 +654,6 @@ function ProbeCard({
       </p>
       {probe.error ? (
         <p className="mt-2 break-words text-xs text-destructive">{probe.error}</p>
-      ) : null}
-      {!probe.ok ? (
-        <p className="mt-1 text-xs text-muted-foreground">{DECLARE_FAILED_HINT}</p>
       ) : null}
     </div>
   );

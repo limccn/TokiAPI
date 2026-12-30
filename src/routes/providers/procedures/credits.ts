@@ -1,5 +1,5 @@
 // POST /api/providers/:id/credits — 上游可用余额/Credit 只读诊断查询（admin）。
-// 仅支持已核实公开余额接口的厂商（OpenRouter / DeepSeek / Moonshot-Kimi / SiliconFlow）；
+// 支持已核实公开余额接口的厂商：OpenRouter / DeepSeek / Moonshot-Kimi / SiliconFlow / b.ai；
 // 其余厂商优雅返回 { supported: false }，零错误弹窗、零代理热路径侵入（严守 AC2）。
 import { eq } from "drizzle-orm";
 import { zValidator } from "@hono/zod-validator";
@@ -15,6 +15,7 @@ import type { HttpOptions, ProviderConfig, ProviderType } from "../../../provide
 import { providerIdParamSchema, type ProviderCreditsOutput } from "../types";
 
 const CREDITS_TIMEOUT_MS = 10_000;
+const BAI_CREDITS_PER_USD = 1_000_000;
 
 function asObject(v: unknown): Record<string, unknown> | null {
   return v !== null && typeof v === "object" && !Array.isArray(v)
@@ -34,6 +35,8 @@ function asFiniteNumber(v: unknown): number | null {
 interface CreditsTarget {
   vendor: string;
   url: string;
+  /** 可选回退路径（如 b.ai 部分网关挂 /v1/balance，部分挂 /balance）。 */
+  fallbackUrl?: string;
   parse: (payload: unknown) => {
     currency: string;
     balance: number | null;
@@ -140,6 +143,36 @@ function resolveCreditsTarget(baseUrl: string): CreditsTarget | null {
     };
   }
 
+  if (host === "api.b.ai" || host.endsWith(".b.ai")) {
+    return {
+      vendor: "b.ai",
+      url: `${parsed.origin}/v1/balance`,
+      fallbackUrl: `${parsed.origin}/balance`,
+      parse(payload) {
+        const obj = asObject(payload);
+        const data = asObject(obj?.["data"]);
+        const rawCredits =
+          asFiniteNumber(data?.["personal_balance"]) ??
+          asFiniteNumber(data?.["balance"]) ??
+          asFiniteNumber(data?.["credits"]) ??
+          asFiniteNumber(obj?.["personal_balance"]) ??
+          asFiniteNumber(obj?.["balance"]) ??
+          asFiniteNumber(obj?.["credits"]);
+        const balance =
+          rawCredits !== null ? Number((rawCredits / BAI_CREDITS_PER_USD).toFixed(4)) : null;
+        return {
+          currency: "USD",
+          balance,
+          ...(rawCredits !== null
+            ? {
+                details: `Raw: ${Math.round(rawCredits).toLocaleString("en-US")} credits (1,000,000 = $1)`,
+              }
+            : {}),
+        };
+      },
+    };
+  }
+
   return null;
 }
 
@@ -188,14 +221,19 @@ export function creditsProviderRoute(app: Hono<AppEnv>): void {
       };
 
       try {
-        const resp = await fetchUpstream(
+        const headers = buildUpstreamHeaders({ Authorization: `Bearer ${apiKey}` }, cfg);
+        let resp = await fetchUpstream(
           target.url,
-          {
-            method: "GET",
-            headers: buildUpstreamHeaders({ Authorization: `Bearer ${apiKey}` }, cfg),
-          },
+          { method: "GET", headers },
           CREDITS_TIMEOUT_MS,
         );
+        if (resp.status === 404 && target.fallbackUrl) {
+          resp = await fetchUpstream(
+            target.fallbackUrl,
+            { method: "GET", headers },
+            CREDITS_TIMEOUT_MS,
+          );
+        }
         if (!resp.ok) {
           const out: ProviderCreditsOutput = {
             success: true,

@@ -38,6 +38,8 @@ const PROVIDER: ProviderResponse = {
   weight: 3,
   priority: 0,
   routeGroup: "default",
+  authMode: "api_key",
+  apiKeysPoolCount: 0,
   enabled: true,
   thinkingMode: "budget",
   reasoningRoundtrip: true,
@@ -147,6 +149,7 @@ describe("拆分契约：两个编辑弹窗各提交各的字段（N1）", () =>
       return;
     }
     expect(Object.keys(parsed.data).sort()).toEqual([
+      "authMode",
       "httpOptions",
       "priority",
       "reasoningRoundtrip",
@@ -501,6 +504,55 @@ describe("从模板填充（presetToFormFill，design §2.4：选中即预填、
     expect(created.ok).toBe(true);
     if (created.ok) {
       expect(created.data).not.toHaveProperty("preset");
+    }
+  });
+});
+
+describe("Phase 2 authMode 与 Multi-Key Pool 解析", () => {
+  it("create 载荷默认携带 authMode，多行 apiKeysPoolText 解析为去空数组；空文本省略 apiKeysPool", () => {
+    const withPool = parseCreateForm(
+      fullForm({
+        apiKey: "sk-primary",
+        authMode: "copilot_oauth",
+        apiKeysPoolText: " gho_a \n\n  gho_b \n",
+      }),
+    );
+    expect(withPool.ok).toBe(true);
+    if (withPool.ok) {
+      expect(withPool.data.authMode).toBe("copilot_oauth");
+      expect(withPool.data.apiKeysPool).toEqual(["gho_a", "gho_b"]);
+    }
+
+    const withoutPool = parseCreateForm(
+      fullForm({
+        apiKey: "sk-primary",
+        apiKeysPoolText: "  \n ",
+      }),
+    );
+    expect(withoutPool.ok).toBe(true);
+    if (withoutPool.ok) {
+      expect(withoutPool.data.authMode).toBe("api_key");
+      expect(withoutPool.data).not.toHaveProperty("apiKeysPool");
+    }
+  });
+
+  it("advanced 更新携带 authMode 与非空 apiKeysPool，留空省略 apiKeysPool 以保留原池", () => {
+    const updated = parseAdvancedUpdate(
+      fullForm({
+        authMode: "subscription_key",
+        apiKeysPoolText: "sk-1\nsk-2",
+      }),
+    );
+    expect(updated.ok).toBe(true);
+    if (updated.ok) {
+      expect(updated.data.authMode).toBe("subscription_key");
+      expect(updated.data.apiKeysPool).toEqual(["sk-1", "sk-2"]);
+    }
+
+    const kept = parseAdvancedUpdate(fullForm({ apiKeysPoolText: "" }));
+    expect(kept.ok).toBe(true);
+    if (kept.ok) {
+      expect(kept.data).not.toHaveProperty("apiKeysPool");
     }
   });
 });

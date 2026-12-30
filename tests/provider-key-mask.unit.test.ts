@@ -25,6 +25,8 @@ function provider(overrides: Partial<Provider> = {}): Provider {
     weight: 1,
     priority: 0,
     routeGroup: "default",
+    authMode: "api_key",
+    apiKeysPoolEnc: null,
     thinkingMode: null,
     reasoningRoundtrip: false,
     upstreamTimeoutMs: null,

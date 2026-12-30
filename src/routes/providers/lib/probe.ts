@@ -302,20 +302,34 @@ export function buildSpecializedProbeSpec(
 
   if (category === "image") {
     const dialect: EndpointDialect = isGemini ? "gemini" : "openai";
+    if (isGemini) {
+      const isImagen = /^imagen/i.test(model);
+      return {
+        face: "chat",
+        dialect,
+        label: isImagen ? "Image Generation (Gemini Imagen)" : "Image Generation (Gemini)",
+        url: isImagen
+          ? `${base}/models/${encodeURIComponent(model)}:predict`
+          : `${base}/models/${encodeURIComponent(model)}:generateContent`,
+        headers: buildUpstreamHeaders(probeHeaders(dialect, cfg.apiKey), cfg),
+        body: applyHttpBody(
+          isImagen
+            ? { instances: [{ prompt: "a red dot" }], parameters: { sampleCount: 1 } }
+            : {
+                contents: [{ role: "user", parts: [{ text: "a red dot" }] }],
+                generationConfig: { responseModalities: ["IMAGE"] },
+              },
+          cfg,
+        ),
+      };
+    }
     return {
       face: "chat",
       dialect,
-      label: isGemini ? "Image Generation (Gemini)" : "Image Generation (OpenAI)",
-      url: isGemini
-        ? `${base}/models/${encodeURIComponent(model)}:predict`
-        : `${base}/images/generations`,
+      label: "Image Generation (OpenAI)",
+      url: `${base}/images/generations`,
       headers: buildUpstreamHeaders(probeHeaders(dialect, cfg.apiKey), cfg),
-      body: applyHttpBody(
-        isGemini
-          ? { instances: [{ prompt: "a red dot" }], parameters: { sampleCount: 1 } }
-          : { model, prompt: "a red dot", n: 1, size: "256x256" },
-        cfg,
-      ),
+      body: applyHttpBody({ model, prompt: "a red dot", n: 1 }, cfg),
     };
   }
 

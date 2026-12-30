@@ -17,6 +17,7 @@ import { useResetCircuit } from "@/modules/providers/hooks/use-reset-circuit";
 import { hasHttpOptions } from "@/modules/providers/form";
 import type { ProviderResponse } from "@/modules/providers/types";
 import { ApiKeyMask } from "@/modules/providers/components/api-key-mask";
+import { VendorIcon } from "@/modules/providers/components/vendor-icon";
 import { formatDateTime } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { HeaderPill, WorkbenchHeader } from "@/components/layout/workbench-header";
@@ -150,6 +151,8 @@ export default function ProvidersPage() {
                 aria-hidden="true"
               />
               <Input
+                id="providers-search"
+                name="providers-search"
                 aria-label="Search providers"
                 className="h-8 pl-8 text-xs"
                 placeholder="Search name, URL, key…"
@@ -202,7 +205,12 @@ export default function ProvidersPage() {
                   {pageItems.map((provider) => (
                     <TableRow key={provider.id}>
                       <TableCell className="font-medium">
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <VendorIcon
+                            preset={provider.preset}
+                            baseUrl={provider.baseUrl}
+                            type={provider.type}
+                          />
                           <Link
                             to={`/providers/${provider.id}`}
                             className="hover:text-primary hover:underline"

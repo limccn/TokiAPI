@@ -139,7 +139,15 @@ describe("geminiAdapter", () => {
     expect(parsed["systemInstruction"]).toEqual({ parts: [{ text: "You are helpful." }] });
     expect(parsed["contents"]).toEqual([
       { role: "user", parts: [{ text: "Check weather in Tokyo" }] },
-      { role: "model", parts: [{ functionCall: { name: "get_weather", args: { city: "Tokyo" } } }] },
+      {
+        role: "model",
+        parts: [
+          {
+            functionCall: { name: "get_weather", args: { city: "Tokyo" } },
+            thoughtSignature: "skip_thought_signature_validator",
+          },
+        ],
+      },
       { role: "user", parts: [{ functionResponse: { name: "get_weather", response: { temp: 22 } } }] },
     ]);
     expect(parsed["toolConfig"]).toEqual({
